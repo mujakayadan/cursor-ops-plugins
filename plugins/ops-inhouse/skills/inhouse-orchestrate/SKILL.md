@@ -2,9 +2,10 @@
 name: inhouse-orchestrate
 description: >-
   Orchestrates Inhouse legal work from Cursor via ops-inhouse (threads, messages,
-  document library, uploads) and optional Outlook drafts with Graph. Use when the
-  user asks to run Inhouse here, draft or pull letters, upload evidence, wait for
-  Inhouse, attach files to Outlook, or to fix the Inhouse agent harness/skills.
+  replies, document library, uploads) and optional Outlook drafts with Graph. Use
+  when the user asks to run Inhouse here, draft or pull letters, upload evidence,
+  answer Inhouse questions, wait for Inhouse, attach files to Outlook, or to fix
+  the Inhouse agent harness/skills.
 ---
 
 # Inhouse orchestration
@@ -19,9 +20,9 @@ This conversation is **not** confidential or privileged. Prefer Inhouse for lega
 ## Non-negotiables
 
 1. **Inhouse writes the end text.** Letters, cover emails, and attachment checklists come **only** from Inhouse document library / downloadable Documents. The agent finds facts and feeds them back; it never authors the letter or cover email.
-2. **Q&A loop, not placeholders.** When Inhouse asks clarifying questions, treat them as work: find answers, send them back to Inhouse, then wait for Documents. Do not say "go ahead" with placeholders, invent notice terms, or drop claims unless the user explicitly chooses that.
+2. **Q&A loop, not placeholders.** When Inhouse asks clarifying questions, find answers, post them with `inhouse_thread_reply` (and uploads), then wait for Documents. Do not say "go ahead" with placeholders unless the user explicitly chooses that.
 3. **MCP only.** Use ops-inhouse and ops-msgraph. Forbidden: computer-use, desktop Outlook UI, or browser automation of Inhouse/Outlook when the MCP tools exist (or should exist after enable + reload).
-4. **Same thread.** Prefer one matter thread; do not open parallel chats for the same ask. Follow-ups are answers in that thread, not a new draft request.
+4. **Same thread.** Prefer one matter thread; do not open parallel chats for the same ask. Follow-ups are `inhouse_thread_reply` in that thread, not a new draft request.
 5. **Answer before escalating.** Search local folders the user named, staged evidence, `msgraph_mail_list` / `msgraph_mail_get`, and existing Inhouse threads/library. Escalate to the user once with remaining gaps only.
 6. **Preflight or stop.** Confirm `inhouse_status` / `inhouse_whoami` and Graph (`msgraph_whoami`). If plugins are missing, tell the user to enable them and fully quit/reopen Cursor — do not fall back to computer-use.
 
@@ -29,7 +30,7 @@ This conversation is **not** confidential or privileged. Prefer Inhouse for lega
 
 Follow `inhouse-setup` (`node plugins/ops-inhouse/login.ts` from the suite checkout, then quit/reopen Cursor). Call `inhouse_status` / `inhouse_whoami`. Never ask for a token in chat.
 
-The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer ops-inhouse when its tools are loaded; use the connector only for `ask_inhouse` / consultation flows the HTTP API does not cover. Connector chats expose **Documents** via `get_document`, not chat bubbles — when using it for a letter/email, require downloadable Documents and do not invent text if none appear.
+The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer ops-inhouse when its tools are loaded; use the connector only for flows the HTTP/websocket client does not cover. Connector chats expose **Documents** via `get_document`, not chat bubbles.
 
 ## Pipeline (matter execute)
 
@@ -48,9 +49,11 @@ The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer o
 ### 3. Find answers and send them back
 
 1. Search staged evidence and mail; quote or paraphrase facts only — no legal conclusions, no draft letter.
-2. Upload supporting files with `inhouse_upload` when paths are confirmed (≤25 MB; not under ops home when `allowedRoots` is set). Attaching to the chat may still need the Inhouse UI.
-3. ops-inhouse has no post-message tool: give the user a short **answer packet** (bullets matching Inhouse's questions) to paste into the **same** Inhouse thread, or tell them exactly what to attach. Do not open a second matter chat for the same ask.
-4. Re-read the thread / library until Inhouse produces Documents. If it asks more questions, repeat this loop. Creating or streaming a new chat may still need the Inhouse web app when those flows are websocket-only — tell the user what remains manual; do not use computer-use.
+2. Upload supporting files with `inhouse_upload` when paths are confirmed (≤25 MB; not under ops home when `allowedRoots` is set). Keep the returned `storageId` values.
+3. Post the answer packet with `inhouse_thread_reply` on the **same** `threadId`, optionally passing `storageIds` so attachments land on that message. Confirm thread id and a short summary before the write tool.
+4. Re-read `inhouse_thread_messages` / `inhouse_document_library` until Inhouse produces Documents. If it asks more questions, repeat this loop.
+
+Creating a **new** chat may still need the Inhouse web app when thread creation is websocket-only and no ops tool covers it — tell the user what remains manual; do not use computer-use.
 
 ### 4. Outlook draft (only after Documents exist)
 
@@ -64,4 +67,4 @@ The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer o
 2. Copy only matter-relevant files into a dated staging folder.
 3. Never paste full evidence or secrets into chat; never commit secrets/PII into git.
 
-API routes are undocumented and can change; surface clear errors and fall back to telling the user what to do in the Inhouse UI when a call fails (still without computer-use).
+API and websocket routes are undocumented and can change; surface clear errors and fall back to telling the user what to do in the Inhouse UI when a call fails (still without computer-use).

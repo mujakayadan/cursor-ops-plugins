@@ -4,7 +4,10 @@ import { ToolError } from "./lib/core/schema-helpers.ts";
 
 const DEFAULT_API = "https://api.inhouse.ai";
 const TIMEOUT_MS = 60_000;
+const REPLY_TIMEOUT_MS = 45_000;
 const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+const REPLY_MAX_CHARS = 16_000;
+const STORAGE_ID_MAX = 20;
 
 export interface InhouseStatus {
   ready: boolean;
@@ -209,4 +212,243 @@ export async function uploadFile(
   }
   await api("POST", `/api/attachments/${encodeURIComponent(storageId)}/complete`, null, env);
   return { storageId, name: fileName, bytes: st.size };
+}
+
+/** Map https API origin to the SPA websocket base (wss://host). */
+export function websocketBase(apiBase: string): string {
+  const url = new URL(apiBase);
+  url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+  return url.origin;
+}
+
+/** Random id matching the SPA's createMessage trigger_ws_message_id. */
+export function triggerId(): string {
+  return (Math.random() + 1).toString(36).substring(2, 8);
+}
+
+export interface AddMessageFrame {
+  action: "chat/add-message";
+  payload: {
+    thread_id: string;
+    message: string;
+    reference_doc_storage_ids?: string[];
+  };
+  trigger_ws_message_id: string;
+}
+
+/** Build the undocumented SPA websocket frame for posting into an existing thread. */
+export function buildAddMessageFrame(
+  threadId: string,
+  message: string,
+  storageIds?: string[],
+  id: string = triggerId(),
+): AddMessageFrame {
+  const payload: AddMessageFrame["payload"] = {
+    thread_id: threadId,
+    message,
+  };
+  if (storageIds?.length) payload.reference_doc_storage_ids = storageIds;
+  return {
+    action: "chat/add-message",
+    payload,
+    trigger_ws_message_id: id,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function frameError(data: Record<string, unknown>): string | null {
+  const payload = data.payload;
+  if (!isRecord(payload)) return null;
+  if (typeof payload.error === "string" && payload.error.trim()) return payload.error.trim();
+  if (typeof payload.message === "string" && /error|fail|denied|limit/i.test(payload.message)) {
+    return payload.message.trim();
+  }
+  return null;
+}
+
+export interface ThreadReplyResult {
+  threadId: string;
+  triggerId: string;
+  acknowledged: boolean;
+  ackAction: string | null;
+}
+
+async function messageAppearsInThread(
+  threadId: string,
+  needle: string,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  try {
+    const raw = await listMessages(threadId, "ops", env);
+    return JSON.stringify(raw).includes(needle);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Post a user message into an existing Inhouse thread over the SPA websocket
+ * (`wss://…/ws?token=`), matching chat/add-message. Optional storage ids from
+ * inhouse_upload become reference_doc_storage_ids on the same frame.
+ * Prefers a websocket chat/message-added ack; falls back to list-messages.
+ */
+export async function replyToThread(
+  threadId: string,
+  message: string,
+  storageIds?: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ThreadReplyResult> {
+  const text = message.trim();
+  if (!text) throw new ToolError("message is empty");
+  if (text.length > REPLY_MAX_CHARS) {
+    throw new ToolError(`message longer than ${REPLY_MAX_CHARS} characters`);
+  }
+  const ids = (storageIds ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .slice(0, STORAGE_ID_MAX);
+  if ((storageIds?.length ?? 0) > STORAGE_ID_MAX) {
+    throw new ToolError(`at most ${STORAGE_ID_MAX} reference_doc_storage_ids`);
+  }
+
+  const ep = endpoint(env);
+  if (!ep) {
+    throw new ToolError(
+      "Set INHOUSE_ACCESS_TOKEN to a Bearer access token from a signed-in Inhouse session. Do not paste the token into chat.",
+    );
+  }
+  if (typeof WebSocket === "undefined") {
+    throw new ToolError("WebSocket is not available in this Node runtime");
+  }
+
+  const frame = buildAddMessageFrame(threadId, text, ids.length ? ids : undefined);
+  const url = `${websocketBase(ep.base)}/ws?token=${encodeURIComponent(ep.token)}`;
+  const needle = text.length > 80 ? text.slice(0, 80) : text;
+
+  const wsResult = await new Promise<ThreadReplyResult>((resolve, reject) => {
+    let settled = false;
+    let opened = false;
+    let sent = false;
+    const ws = new WebSocket(url);
+    const timer = setTimeout(() => {
+      if (sent) {
+        finish({
+          threadId,
+          triggerId: frame.trigger_ws_message_id,
+          acknowledged: false,
+          ackAction: null,
+        });
+        return;
+      }
+      fail(new ToolError(`websocket reply timed out after ${REPLY_TIMEOUT_MS}ms`));
+    }, REPLY_TIMEOUT_MS);
+
+    const finish = (result: ThreadReplyResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      resolve(result);
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      reject(err);
+    };
+
+    ws.addEventListener("open", () => {
+      opened = true;
+      try {
+        ws.send(JSON.stringify(frame));
+        sent = true;
+      } catch (err) {
+        fail(new ToolError(`websocket send failed: ${(err as Error).message}`));
+      }
+    });
+
+    ws.addEventListener("message", (event) => {
+      let data: unknown;
+      try {
+        data = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (!isRecord(data)) return;
+      const action = typeof data.action === "string" ? data.action : "";
+      const trigger =
+        typeof data.trigger_ws_message_id === "string" ? data.trigger_ws_message_id : "";
+      const err = frameError(data);
+      if (err && (trigger === frame.trigger_ws_message_id || action === "chat/add-message")) {
+        fail(new ToolError(`Inhouse rejected the reply: ${err}`));
+        return;
+      }
+      const acked =
+        trigger === frame.trigger_ws_message_id &&
+        (action === "chat/message-added" ||
+          action === "message_added" ||
+          action === "new_message" ||
+          action.endsWith("/message-added"));
+      if (acked) {
+        finish({
+          threadId,
+          triggerId: frame.trigger_ws_message_id,
+          acknowledged: true,
+          ackAction: action,
+        });
+      }
+    });
+
+    ws.addEventListener("error", () => {
+      fail(
+        new ToolError(
+          opened ? "websocket error after open" : `websocket connect failed (${url.split("?")[0]})`,
+        ),
+      );
+    });
+
+    ws.addEventListener("close", () => {
+      if (settled) return;
+      if (sent) {
+        finish({
+          threadId,
+          triggerId: frame.trigger_ws_message_id,
+          acknowledged: false,
+          ackAction: null,
+        });
+        return;
+      }
+      fail(new ToolError("websocket closed before open"));
+    });
+  });
+
+  if (wsResult.acknowledged) return wsResult;
+
+  for (let i = 0; i < 8; i++) {
+    if (await messageAppearsInThread(threadId, needle, env)) {
+      return {
+        ...wsResult,
+        acknowledged: true,
+        ackAction: wsResult.ackAction ?? "list-messages",
+      };
+    }
+    await new Promise((r) => setTimeout(r, 750));
+  }
+
+  throw new ToolError(
+    "reply was sent on the websocket but Inhouse did not acknowledge it (no chat/message-added and message not visible in list-messages yet)",
+  );
 }
