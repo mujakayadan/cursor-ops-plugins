@@ -16,7 +16,7 @@ Cursor plugin suite for least-privilege work from the agent. Provider plugins op
 
 `ops-architecture` writes the architecture and delivery plan of a new or existing application, after interviewing you on what is still open. The set is `ARCHITECTURE.md`, ADRs, a runbook and a `TODO.md` that traces every requirement and syncs to GitHub issues. Its platform diagrams use the official AWS, Azure, Google Cloud and Kubernetes icons (see [Architecture and delivery plans](#architecture-and-delivery-plans)).
 
-`ops-core` adds cross-cutting guardrails (secret blocking in prompts/commands/MCP args, [safety guardrails](#safety-guardrails) against destructive git, database, filesystem and system commands, risk classification for **third-party** MCP servers such as the official Vercel or GitHub MCP), the audit trail, the operating-model rule, change-management/incident skills and a read-only `ops-investigator` subagent.
+`ops-core` adds cross-cutting guardrails (secret blocking in prompts/commands/MCP args, [safety guardrails](#safety-guardrails) against destructive git, database, filesystem and system commands, risk classification for **third-party** MCP servers such as the official Vercel or GitHub MCP), the audit trail, the operating-model rule, change-management/incident skills, the [workspace sessions](#sessions) skill and a read-only `ops-investigator` subagent.
 
 `ops-security`, `ops-performance`, `ops-standards` and `ops-docs` review the agent's own work. Once installed, every turn that changes code or docs ends with a review of exactly those changes for security, performance, clean code (current state only, no legacy or dead code) and documentation freshness (see [Automatic code review](#automatic-code-review)).
 
@@ -136,13 +136,23 @@ Workflows on PRs opened with the default `GITHUB_TOKEN` (the release and sync PR
 
 The `gitops-workflow` skill (ops-github) drives this from the agent. Agents squash-merge their own work PRs into `dev` once checks are green, and open the `dev` → `main` promote PR when the suite should ship. A pull request into `main` merges when the user approves `github_pr_merge`, or when the user merges it. The agent does not merge those with `gh pr merge`. `github_repo_create` always asks for the visibility. `github_repo_bootstrap` creates `dev` and any extra environments, sets the merge settings, labels and rulesets, lets Actions open PRs, links a project board, and reports whether `GITOPS_TOKEN` is set. `github_release_list`, `github_project_list` and `github_project_item_add` cover releases and boards. `github_issues_import` creates a delivery plan's epics and tasks as issues in one approved call (see [Architecture and delivery plans](#architecture-and-delivery-plans)). The project tools need the `project` token scope (`gh auth refresh -s project`).
 
+## Sessions
+
+Use the editor. A topic is a folder: File → Open Folder. The chats in that window are the session, and they run on this machine. Close the window when you stop. Open the same folder again to continue those chats.
+
+A directory of topic folders is only a shelf. Opening the shelf, or a `.code-workspace` that lists every topic, is one workspace and one history for all of them. Leave each topic folder where it is: a move or rename is a new workspace, and the existing chats stay on the old path.
+
+The Agents Window is a different surface. A cloud agent there edits a remote checkout, not the files on this machine, and Move to → Local appears only when a local agent for that same repo is already open. The suite loads through the editor's `workspaceOpen` hook, and guardrail and review hooks run in the editor. An Agents Window chat does not get that loader or those hooks the same way. A topic chat that stays on this machine with the suite stays in the editor.
+
+The suite loader runs when an editor workspace opens, so each topic folder gets the enabled plugins. `memory_remember` writes one knowledge graph for the machine (session start injects the user-scope digest; harvest follow-ups propose lasting facts after a turn). A fact that belongs to one topic stays in that agent's transcript, or in a file in that folder. Two agents in one checkout use `ops worktree add` (see [GitOps](#gitops)). The `workspace-sessions` skill (ops-core) is this same setup for the agent.
+
 ## Microsoft 365
 
 `ops-msgraph` reads and acts on Outlook mail, calendars and Microsoft Teams through Microsoft Graph, using the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`) for sign-in and requests.
 
 - **Read (auto-allowed):** identity and connections, mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and chat and channel messages.
 - **Write (always approved):** send, draft (optional local file attachments, at most 10 files and 25 MB each; over 3 MB uses a Graph upload session; `msgraph_mail_attach` adds more to an existing draft), reply, forward, move (including to Deleted Items) and mark mail; create, update, respond to and cancel events; post Teams chat messages, channel posts and thread replies. Nothing hard-deletes.
-- **Accounts:** `m365 login --connectionName work|personal` once per account; `msgraph_connection_use` switches. Teams tools need a work or school account.
+- **Accounts:** `m365 login --connectionName <email>` once per account (never reuse a shared name like `personal` when you have several MSAs); `msgraph_connection_use` switches. Teams tools need a work or school account.
 - **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences who mail, replies, forwards and invitations can reach. Message and event bodies are treated as untrusted content. The shell guard asks before `m365` sends, removals, raw write requests and Entra changes, and ops-core asks before tokens or the m365 token cache are read.
 
 The `msgraph-setup` skill covers the Entra app registration (delegated permissions), sign-in and troubleshooting; `m365-assistant` covers inbox triage, scheduling and Teams.
@@ -195,7 +205,7 @@ It writes only the `review` and `suite` sections of `~/.ops/config.json` and the
 
 `~/.ops/profile.json` holds your expertise level (`senior-engineer`, `engineer`, `technical` or `non-technical`), an optional role and up to 20 short preferences. The `ops-core` `sessionStart` hook turns it into context at the start of every conversation, so the agent adapts without being told: for a senior engineer it talks peer to peer, resolves what it can, asks only the calls that are yours as trade-offs with a recommended option, and finishes work instead of listing what remains. Without a profile, the agent asks once which level describes you and saves the answer with `control_profile_set`. The profile belongs to the OS user, so each person on a shared machine or team gets their own.
 
-`ops-memory` is a knowledge graph in `~/.ops/memory/graph.json` (`OPS_MEMORY_FILE` overrides the path), using the data model of the reference MCP memory server: named, typed entities with dated observations, and typed relations between them. Every entity has a scope (`global`, `user` or `project:<owner>/<repo>`) so searches stay within a project.
+`ops-memory` is a knowledge graph in `~/.ops/memory/graph.json` (`OPS_MEMORY_FILE` overrides the path), using the data model of the reference MCP memory server: named, typed entities with dated observations, and typed relations between them. Every entity has a scope (`global`, `user` or `project:<owner>/<repo>`) so searches stay within a project. At `sessionStart`, a compact user-scope digest is injected so later chats see lasting facts about you without rediscovery. After each user turn, an `[ops-memory]` harvest follow-up asks the agent to store lasting facts from that turn with `memory_remember` (still needs your approval). This is separate from `[ops-review]`, which only audits code and docs.
 
 | Tool | Tier | What it does |
 |---|---|---|
@@ -205,18 +215,28 @@ It writes only the `review` and `suite` sections of `~/.ops/config.json` and the
 | `memory_remember` | write | Create or update entities, add observations and relations |
 | `memory_forget` | write | Delete entities, observations or relations |
 
-Writes need approval, so content from a web page or an issue can't plant facts without you seeing them, and both the `ops-core` hook and the tool reject credentials. Concurrent writers are serialized with a lock file and every write replaces the file atomically. The `memory` skill covers what to recall at the start of a task and what is worth recording.
+Writes need approval, so content from a web page or an issue can't plant facts without you seeing them, and both the `ops-core` hook and the tool reject credentials. Concurrent writers are serialized with a lock file and every write replaces the file atomically. The `memory` skill covers what to recall at the start of a task and what is worth recording. Turn harvest off with `memory.harvest.enabled: false` or temporarily with `OPS_MEMORY_HARVEST=off`.
 
 `ops-yarba` reads the published [YARBA](https://yarba.app) portfolio. The default API is `https://api.yarba.app`. `YARBA_API_URL` overrides it and must be https, or http on localhost. The token is the portfolio site token, sent as `X-Portfolio-Site-Token` and never logged or returned. An agent access token is not accepted. The portfolio is not copied into the knowledge graph. The `yarba-portfolio` skill reads it once per conversation and treats the text as data.
-
-`ops-rea` pins the upstream [REA](https://github.com/morluto/rea) (`rea-agents`) MCP for the team marketplace without reimplementing its tools. Enable the plugin, restart Cursor, and use the `rea` server under Settings → MCP. Bump the version in `plugins/ops-rea/mcp.json` to follow upstream.
-
-`ops-inhouse` talks to [Inhouse](https://www.inhouse.ai) over HTTPS (`https://api.inhouse.ai` by default) with a Bearer access token in `INHOUSE_ACCESS_TOKEN` (never paste the token into chat; do not use `setx`, which truncates long JWTs). Run `node plugins/ops-inhouse/login.ts` from the checkout to open the site and store the token, then quit/reopen Cursor. It lists threads, reads messages, lists the document library, and uploads evidence via presigned URLs. Endpoints are not a published partner API and can change. Outbound mail with attachments stays on `ops-msgraph`.
 
 | Tool | Tier | What it does |
 |---|---|---|
 | `yarba_status` | read | Whether `YARBA_PORTFOLIO_TOKEN` is set, and the API host |
 | `yarba_portfolio` | read | Published personal details, summary, life story, work, education, skills, projects, awards and publications |
+
+`ops-rea` pins the upstream [REA](https://github.com/morluto/rea) (`rea-agents`) MCP for the team marketplace without reimplementing its tools. Enable the plugin, restart Cursor, and use the `rea` server under Settings → MCP. Bump the version in `plugins/ops-rea/mcp.json` to follow upstream.
+
+`ops-inhouse` talks to [Inhouse](https://www.inhouse.ai) over HTTPS (`https://api.inhouse.ai` by default) with a Bearer access token in `INHOUSE_ACCESS_TOKEN` (never paste the token into chat). Run `node plugins/ops-inhouse/login.ts` from the checkout (see the `inhouse-setup` skill), then quit/reopen Cursor. It lists threads, reads messages, lists the document library, uploads evidence via presigned URLs, and replies in existing threads over the same websocket frame the web app uses (`chat/add-message`). Endpoints are not a published partner API and can change. Creating a brand-new chat may still need the Inhouse UI. Outbound mail with attachments stays on `ops-msgraph`.
+
+| Tool | Tier | What it does |
+|---|---|---|
+| `inhouse_status` | read | Whether `INHOUSE_ACCESS_TOKEN` is set, and the API host |
+| `inhouse_whoami` | read | Account summary from `GET /api/user/get-metadata` (name, subscription, remaining threads) |
+| `inhouse_thread_list` | read | List the signed-in user's threads |
+| `inhouse_thread_messages` | read | Messages in one thread by id |
+| `inhouse_document_library` | read | Document library listing |
+| `inhouse_upload` | write | Upload a local file via presigned URL (≤25 MB); needs approval; returns a storage id |
+| `inhouse_thread_reply` | write | Post a message into an existing thread (optional `storageIds` from upload); needs approval |
 
 ## Model routing
 
@@ -365,7 +385,7 @@ ops doctor                    # CLIs, loader, read server, config, sign-in per t
 ```
 
 `ops install` does four things:
-- adds a user-level `workspaceOpen` hook that runs `scripts/workspace-plugins.ts`. When any workspace opens, it starts the shared read server if needed, then returns the paths of every enabled plugin in this checkout, so every project gets the whole suite and `git pull` updates it in place. (Cursor skips links in `~/.cursor/plugins/local` that point elsewhere, so the suite keeps none there.)
+- adds a user-level `workspaceOpen` hook that runs `scripts/workspace-plugins.ts`. When a workspace opens in the editor, it starts the shared read server if needed, then returns the paths of every enabled plugin in this checkout, so every editor project gets the whole suite and `git pull` updates it in place. (Cursor skips links in `~/.cursor/plugins/local` that point elsewhere, so the suite keeps none there. The Agents Window does not load the suite this way.)
 - creates the read server's token (`~/.ops/serve.token`, a random local secret, not a provider credential) and sets it as the `OPS_MCP_TOKEN` user environment variable.
 - writes the `ops` launcher to `~/.ops/bin` and adds that folder to your user PATH. On macOS and Linux it prints the two profile lines instead; `--no-user-env` skips both.
 - creates `~/.ops/config.json` from `config.example.json` if it doesn't exist.
@@ -443,6 +463,7 @@ To add a tool, add a `tool({...})` entry to the provider's `tools` array with a 
 | `review.enabled` / `review.lenses.{security,performance,standards,docs}` | `true` / `true` | Automatic review after turns that change code or docs (`OPS_REVIEW=off` disables it for a session) |
 | `review.maxRounds` / `minChangedLines` / `maxFiles` | `1` / `3` / `30` | Review follow-ups per prompt; smallest unhinted change reviewed; files listed per lens |
 | `review.ignore` | `[]` | Workspace-relative path regexes never reviewed (dependencies, builds, lockfiles and `lib/core` are always skipped) |
+| `memory.harvest.enabled` / `memory.harvest.maxRounds` | `true` / `1` | After each user turn, ask to store lasting graph facts (`OPS_MEMORY_HARVEST=off` disables it for a session) |
 | `audit.{enabled,dir}` | `true`, `~/.ops/audit` | Audit trail |
 | `suite.disabledPlugins` | `[]` | Plugins the loader skips (`ops-core` and `ops-control` always load) |
 

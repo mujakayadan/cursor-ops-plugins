@@ -20,7 +20,11 @@ import google, {
   outsideDomains as googleOutsideDomains,
   pickGoogleAccount,
 } from "../plugins/ops-google/provider.ts";
-import { inhouseStatus } from "../plugins/ops-inhouse/client.ts";
+import {
+  buildAddMessageFrame,
+  inhouseStatus,
+  websocketBase,
+} from "../plugins/ops-inhouse/client.ts";
 import inhouse from "../plugins/ops-inhouse/provider.ts";
 import latex from "../plugins/ops-latex/provider.ts";
 import memory from "../plugins/ops-memory/provider.ts";
@@ -413,5 +417,29 @@ describe("inhouse status", () => {
   it("onboarding points at login.ts and inhouse-setup", () => {
     assert.equal(inhouse.onboarding?.signIn?.command, "node plugins/ops-inhouse/login.ts");
     assert.equal(inhouse.onboarding?.skill, "inhouse-setup");
+  });
+  it("exposes inhouse_thread_reply as a write tool", () => {
+    const reply = inhouse.tools.find((t) => t.name === "inhouse_thread_reply");
+    assert.ok(reply);
+    assert.equal(reply?.tier, "write");
+  });
+  it("builds the SPA chat/add-message websocket frame", () => {
+    assert.equal(websocketBase("https://api.inhouse.ai"), "wss://api.inhouse.ai");
+    assert.equal(websocketBase("http://127.0.0.1:8080"), "ws://127.0.0.1:8080");
+    const frame = buildAddMessageFrame(
+      "thread-1",
+      "payment was due 2026-07-05",
+      ["stor-1"],
+      "abc123",
+    );
+    assert.deepEqual(frame, {
+      action: "chat/add-message",
+      payload: {
+        thread_id: "thread-1",
+        message: "payment was due 2026-07-05",
+        reference_doc_storage_ids: ["stor-1"],
+      },
+      trigger_ws_message_id: "abc123",
+    });
   });
 });
