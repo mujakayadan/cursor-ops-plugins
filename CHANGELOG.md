@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.13.0](https://github.com/mujakayadan/cursor-ops-plugins/compare/v1.12.0...v1.13.0) (2026-11-28)
+
+
+### Features
+
+* **inhouse:** thread reply over websocket ([#130](https://github.com/mujakayadan/cursor-ops-plugins/issues/130)) ([a767e64](https://github.com/mujakayadan/cursor-ops-plugins/commit/a767e64dddffb62e450b820b7d506b108b777090))
+* **memory:** harvest lasting facts and inject user-scope digest ([#127](https://github.com/mujakayadan/cursor-ops-plugins/issues/127)) ([c7f4193](https://github.com/mujakayadan/cursor-ops-plugins/commit/c7f4193fc66d859cb83465d99510283b234f643c))
+
+
+### Bug Fixes
+
+* **inhouse:** login hardening and README tool tables ([#124](https://github.com/mujakayadan/cursor-ops-plugins/issues/124)) ([881de2e](https://github.com/mujakayadan/cursor-ops-plugins/commit/881de2efeb1ae059c42a7d85f24dd87c144a74a0))
+
 ## [1.12.0](https://github.com/mujakayadan/cursor-ops-plugins/compare/v1.11.0...v1.12.0) (2026-11-26)
 
 
