@@ -226,7 +226,7 @@ Writes need approval, so content from a web page or an issue can't plant facts w
 
 `ops-rea` pins the upstream [REA](https://github.com/morluto/rea) (`rea-agents`) MCP for the team marketplace without reimplementing its tools. Enable the plugin, restart Cursor, and use the `rea` server under Settings → MCP. Bump the version in `plugins/ops-rea/mcp.json` to follow upstream.
 
-`ops-inhouse` talks to [Inhouse](https://www.inhouse.ai) over HTTPS (`https://api.inhouse.ai` by default) with a Bearer access token in `INHOUSE_ACCESS_TOKEN` (never paste the token into chat). Run `node plugins/ops-inhouse/login.ts` from the checkout (see the `inhouse-setup` skill), then quit/reopen Cursor. It lists threads, reads messages, lists the document library, and uploads evidence via presigned URLs. Endpoints are not a published partner API and can change. Outbound mail with attachments stays on `ops-msgraph`.
+`ops-inhouse` talks to [Inhouse](https://www.inhouse.ai) over HTTPS (`https://api.inhouse.ai` by default) with a Bearer access token in `INHOUSE_ACCESS_TOKEN` (never paste the token into chat). Run `node plugins/ops-inhouse/login.ts` from the checkout (see the `inhouse-setup` skill), then quit/reopen Cursor. It lists threads, reads messages, lists the document library, uploads evidence via presigned URLs, and replies in existing threads over the same websocket frame the web app uses (`chat/add-message`). Endpoints are not a published partner API and can change. Creating a brand-new chat may still need the Inhouse UI. Outbound mail with attachments stays on `ops-msgraph`.
 
 | Tool | Tier | What it does |
 |---|---|---|
@@ -235,7 +235,8 @@ Writes need approval, so content from a web page or an issue can't plant facts w
 | `inhouse_thread_list` | read | List the signed-in user's threads |
 | `inhouse_thread_messages` | read | Messages in one thread by id |
 | `inhouse_document_library` | read | Document library listing |
-| `inhouse_upload` | write | Upload a local file via presigned URL (≤25 MB); needs approval |
+| `inhouse_upload` | write | Upload a local file via presigned URL (≤25 MB); needs approval; returns a storage id |
+| `inhouse_thread_reply` | write | Post a message into an existing thread (optional `storageIds` from upload); needs approval |
 
 ## Model routing
 
