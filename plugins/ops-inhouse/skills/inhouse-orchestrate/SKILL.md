@@ -49,8 +49,8 @@ The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer o
 
 1. Search staged evidence and mail; quote or paraphrase facts only — no legal conclusions, no draft letter.
 2. Upload supporting files with `inhouse_upload` when paths are confirmed (≤25 MB; not under ops home when `allowedRoots` is set). Attaching to the chat may still need the Inhouse UI.
-3. There is no ops-inhouse "post message" tool yet: give the user a short **answer packet** (bullets matching Inhouse's questions) to paste into the **same** Inhouse thread, or tell them exactly what to attach. Do not open a second matter chat for the same ask.
-4. Re-read the thread / library until Inhouse produces Documents. If it asks more questions, repeat this loop.
+3. ops-inhouse has no post-message tool: give the user a short **answer packet** (bullets matching Inhouse's questions) to paste into the **same** Inhouse thread, or tell them exactly what to attach. Do not open a second matter chat for the same ask.
+4. Re-read the thread / library until Inhouse produces Documents. If it asks more questions, repeat this loop. Creating or streaming a new chat may still need the Inhouse web app when those flows are websocket-only — tell the user what remains manual; do not use computer-use.
 
 ### 4. Outlook draft (only after Documents exist)
 
