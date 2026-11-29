@@ -81,4 +81,5 @@ Every tool acts as the active m365 connection. `msgraph_connection_list` shows t
 - `403` / `Access is denied` / `AADSTS65001`: the app lacks a permission above or it needs admin consent; add it, then sign in again.
 - `AADSTS50011` redirect mismatch: add `http://localhost` under Mobile and desktop applications.
 - `AADSTS900023` (invalid tenant identifier): use `--tenant common` or `organization`, or omit `--tenant`; do not pass `consumers`.
+- `AADSTS500202` (personal account, MSA support not enabled): in Entra → App registrations → your app → Manifest, set `signInAudience` to `AzureADandPersonalMicrosoftAccount` (or Authentication → Supported account types → any org directory **and** personal Microsoft accounts). Save, then sign in again with `--tenant common`.
 - Teams tools fail on a personal account: expected.
