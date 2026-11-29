@@ -343,7 +343,7 @@ describe("msgraph requests", () => {
         cli: async (args: string[]) =>
           args[0] === "status" ? status : { displayName: "Ana", mail: "ana@outlook.com" },
       }) as unknown as ToolContext;
-    const personal = { connectionName: "personal", connectedAs: "", appTenant: "consumers" };
+    const personal = { connectionName: "personal", connectedAs: "", appTenant: "common" };
     assert.deepEqual(((await whoami.run({}, ctx(personal))) as { user: unknown }).user, {
       displayName: "Ana",
       mail: "ana@outlook.com",
