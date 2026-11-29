@@ -30,7 +30,7 @@ On any machine with Cursor, tell the agent:
 
 > Set up https://github.com/mujakayadan/cursor-ops-plugins on this machine.
 
-The agent follows [AGENTS.md](AGENTS.md#set-up-the-suite-on-this-machine): it installs Git, Node and pnpm if needed, clones the repo, installs the suite and the provider CLIs, and after the restart it checks everything with `ops doctor` and fixes what fails. You do three things: accept the approval prompts, quit and reopen Cursor once when asked, and complete the provider sign-ins it hands you in the terminal (browser, device code or pasted token, so no credential passes through the chat). To do it by hand, see [Setup](#setup-any-machine).
+The agent follows [AGENTS.md](AGENTS.md#set-up-the-suite-on-this-machine): it installs Git, Node and pnpm if needed, clones the repo, installs the suite and the provider CLIs, and after the restart it checks everything with `ops doctor` and fixes what fails. You do three things: accept the approval prompts, quit and reopen Cursor once when asked, and complete the provider sign-ins it hands you (browser, device code or pasted token — no credential in chat). Microsoft Graph uses browser login and aborts device-code hangs; see [Microsoft 365](#microsoft-365). To do it by hand, see [Setup](#setup-any-machine).
 
 ## Architecture
 
@@ -152,7 +152,7 @@ The suite loader runs when an editor workspace opens, so each topic folder gets 
 
 - **Read (auto-allowed):** identity and connections, mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and chat and channel messages.
 - **Write (always approved):** send, draft (optional local file attachments, at most 10 files and 25 MB each; over 3 MB uses a Graph upload session; `msgraph_mail_attach` adds more to an existing draft), reply, forward, move (including to Deleted Items) and mark mail; create, update, respond to and cancel events; post Teams chat messages, channel posts and thread replies. Nothing hard-deletes.
-- **Accounts:** `m365 login --connectionName <email>` once per account (never reuse a shared name like `personal` when you have several MSAs); `msgraph_connection_use` switches. Teams tools need a work or school account.
+- **Accounts:** browser login per account with `node plugins/ops-msgraph/login-browser.ts --connectionName <email>` (never reuse a shared name like `personal` when you have several MSAs); agents may drive Entra consent in cursor-ide-browser. `msgraph_connection_use` switches. Teams tools need a work or school account. Device-code prompts abort Graph tools instead of hanging.
 - **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences who mail, replies, forwards and invitations can reach. Message and event bodies are treated as untrusted content. The shell guard asks before `m365` sends, removals, raw write requests and Entra changes, and ops-core asks before tokens or the m365 token cache are read.
 
 The `msgraph-setup` skill covers the Entra app registration (delegated permissions), sign-in and troubleshooting; `m365-assistant` covers inbox triage, scheduling and Teams.
