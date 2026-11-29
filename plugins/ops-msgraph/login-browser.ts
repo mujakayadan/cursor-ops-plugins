@@ -30,7 +30,7 @@ function usage(): never {
 Options:
   --connectionName <email>   Required. Name the connection after the account email.
   --appId <id>               Entra app id (else CLIMICROSOFT365_ENTRAAPPID / m365 config).
-  --tenant <id|common>       common for personal MSA / multitenant; tenant id for single-tenant work/school.
+  --tenant <common|organization|id>  common for personal MSA / multitenant; tenant id for single-tenant. Omit to let m365 default to common.
   --timeoutSec <n>           Give up after n seconds (default 300).
 `);
   process.exit(2);
