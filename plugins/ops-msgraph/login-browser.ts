@@ -4,7 +4,7 @@
  * agents (cursor-ide-browser) while keeping the localhost callback server alive.
  *
  * Usage (from the suite checkout):
- *   node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant consumers
+ *   node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant common
  *   node plugins/ops-msgraph/login-browser.ts --connectionName you@contoso.com --tenant <tenant-id>
  *
  * When the Entra authorize URL appears, this process prints:
@@ -30,7 +30,7 @@ function usage(): never {
 Options:
   --connectionName <email>   Required. Name the connection after the account email.
   --appId <id>               Entra app id (else CLIMICROSOFT365_ENTRAAPPID / m365 config).
-  --tenant <id|consumers>    consumers for personal MSA; tenant id for work/school.
+  --tenant <id|common>       common for personal MSA / multitenant; tenant id for single-tenant work/school.
   --timeoutSec <n>           Give up after n seconds (default 300).
 `);
   process.exit(2);

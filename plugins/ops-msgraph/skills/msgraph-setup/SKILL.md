@@ -40,14 +40,14 @@ Name every connection after the account itself (usually the email), never a shar
 From the suite checkout, start browser login (prints `OPS_MSGRAPH_AUTH_URL=…` then waits for the localhost callback):
 
 ```powershell
-# Personal MSA (Outlook.com)
-node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant consumers
+# Personal MSA (Outlook.com) — use common (m365 does not accept --tenant consumers)
+node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant common
 
-# Work / school
+# Work / school (single-tenant app)
 node plugins/ops-msgraph/login-browser.ts --connectionName you@contoso.com --tenant <tenant-id>
 ```
 
-`--appId` / `--tenant` may be omitted when already set via `CLIMICROSOFT365_ENTRAAPPID`, `CLIMICROSOFT365_TENANT`, or m365 config (`m365 setup`). Pass `--appId` explicitly when several apps exist.
+`--appId` / `--tenant` may be omitted when already set via `CLIMICROSOFT365_ENTRAAPPID`, `CLIMICROSOFT365_TENANT`, or m365 config (`m365 setup`); tenant defaults to `common`. Pass `--appId` explicitly when several apps exist.
 
 ### Agent automation (preferred when Graph auth is dead)
 
@@ -80,4 +80,5 @@ Every tool acts as the active m365 connection. `msgraph_connection_list` shows t
 - `Log in to Microsoft 365 first`: section 3.
 - `403` / `Access is denied` / `AADSTS65001`: the app lacks a permission above or it needs admin consent; add it, then sign in again.
 - `AADSTS50011` redirect mismatch: add `http://localhost` under Mobile and desktop applications.
+- `AADSTS900023` with tenant `consumers`: use `--tenant common` (or omit `--tenant`). m365 documents `common` / `organization`, not `consumers`.
 - Teams tools fail on a personal account: expected.

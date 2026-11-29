@@ -1529,7 +1529,7 @@ const provider: Provider = {
     whoami: "msgraph_whoami",
     signIn: {
       command: "node plugins/ops-msgraph/login-browser.ts",
-      note: "after m365 setup / Entra app: browser login per account (`--connectionName <email>`, `--tenant consumers` for personal MSA). Prefer cursor-ide-browser for the consent page; never leave device-code hanging in MCP.",
+      note: "after m365 setup / Entra app: browser login per account (`--connectionName <email>`, `--tenant common` for personal MSA / multitenant). Prefer cursor-ide-browser for the consent page; never leave device-code hanging in MCP.",
     },
     skill: "msgraph-setup",
   },
