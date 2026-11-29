@@ -16,6 +16,15 @@ export interface CommandResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Set when an `abortPatterns` entry matched and the child was killed. */
+  aborted?: string;
+}
+
+export interface AbortPattern {
+  /** Matched against accumulating stdout+stderr (case-insensitive recommended). */
+  re: RegExp;
+  /** Thrown via ToolError by the MCP wrapper when this pattern appears. */
+  message: string;
 }
 
 export interface RunOptions {
@@ -23,6 +32,8 @@ export interface RunOptions {
   timeoutMs?: number;
   input?: string | undefined;
   cwd?: string | undefined;
+  /** Kill the child as soon as stdout/stderr matches; `aborted` is set on the result. */
+  abortPatterns?: AbortPattern[];
 }
 
 const resolved = new Map<string, ResolvedBinary>();
@@ -147,7 +158,7 @@ export function resolveBinary(name: string): ResolvedBinary {
 export function runCommand(
   bin: string,
   args: string[],
-  { env = {}, timeoutMs = 120000, input, cwd }: RunOptions = {},
+  { env = {}, timeoutMs = 120000, input, cwd, abortPatterns }: RunOptions = {},
 ): Promise<CommandResult> {
   const { command, prefixArgs } = resolveBinary(bin);
   return new Promise((resolvePromise, reject) => {
@@ -161,23 +172,41 @@ export function runCommand(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let aborted: string | undefined;
+    let combined = "";
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill();
     }, timeoutMs);
-    child.stdout.on("data", (d: Buffer) => {
-      stdout += d;
-    });
-    child.stderr.on("data", (d: Buffer) => {
-      stderr += d;
-    });
+
+    const onChunk = (d: Buffer, stream: "stdout" | "stderr") => {
+      const text = d.toString();
+      if (stream === "stdout") stdout += text;
+      else stderr += text;
+      if (!abortPatterns?.length || aborted) return;
+      combined += text;
+      for (const pattern of abortPatterns) {
+        if (pattern.re.test(combined)) {
+          aborted = pattern.message;
+          child.kill();
+          return;
+        }
+      }
+    };
+
+    child.stdout.on("data", (d: Buffer) => onChunk(d, "stdout"));
+    child.stderr.on("data", (d: Buffer) => onChunk(d, "stderr"));
     child.on("error", (err) => {
       clearTimeout(timer);
       reject(err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolvePromise({ code, stdout, stderr, timedOut });
+      resolvePromise(
+        aborted === undefined
+          ? { code, stdout, stderr, timedOut }
+          : { code, stdout, stderr, timedOut, aborted },
+      );
     });
     if (input !== undefined) child.stdin.write(input);
     child.stdin.end();

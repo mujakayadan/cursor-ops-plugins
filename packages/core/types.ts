@@ -199,6 +199,12 @@ export interface Provider {
   bin: string;
   baseArgs?: string[];
   baseEnv?: Record<string, string>;
+  /**
+   * Kill a hanging CLI as soon as stdout/stderr matches (e.g. m365 device-code
+   * re-auth prompts) and surface `message` as a ToolError instead of waiting
+   * for the execution timeout.
+   */
+  cliAbortPatterns?: { re: RegExp; message: string }[];
   /** Extra binaries the tools need besides `bin`. */
   requires?: string[];
   /** Install recipes for `bin` and `requires`. */

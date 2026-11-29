@@ -348,7 +348,16 @@ describe("msgraph requests", () => {
       displayName: "Ana",
       mail: "ana@outlook.com",
     });
-    await assert.rejects(async () => whoami.run({}, ctx("Logged out")), /not logged in/);
+    await assert.rejects(
+      async () => whoami.run({}, ctx("Logged out")),
+      /not logged in|msgraph-setup|login-browser/,
+    );
+  });
+  it("aborts hanging m365 device-code prompts", () => {
+    assert.ok(msgraph.cliAbortPatterns?.length);
+    const sample =
+      "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCDEFGH to authenticate.";
+    assert.ok(msgraph.cliAbortPatterns?.some((p) => p.re.test(sample)));
   });
   it("flattens Teams HTML to text", () => {
     assert.equal(

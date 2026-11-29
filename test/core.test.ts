@@ -94,6 +94,26 @@ describe("cli", () => {
     assert.equal(r.code, 0);
     assert.deepEqual(tryParseJson(r.stdout), { ok: 1 });
   });
+  it("kills the child when an abort pattern matches", async () => {
+    const aborted = await runCommand(
+      "node",
+      [
+        "-e",
+        "process.stdout.write('To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCDEFGH to authenticate.\\n'); setInterval(()=>{}, 1000)",
+      ],
+      {
+        timeoutMs: 5000,
+        abortPatterns: [
+          {
+            re: /microsoft\.com\/(?:link|devicelogin)/i,
+            message: "device-code abort",
+          },
+        ],
+      },
+    );
+    assert.equal(aborted.aborted, "device-code abort");
+    assert.ok(!aborted.timedOut);
+  });
   it("passes shell metacharacters through literally", async () => {
     const r = await runCommand("node", [
       "-e",
