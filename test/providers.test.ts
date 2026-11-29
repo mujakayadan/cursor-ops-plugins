@@ -358,6 +358,9 @@ describe("msgraph requests", () => {
     const sample =
       "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCDEFGH to authenticate.";
     assert.ok(msgraph.cliAbortPatterns?.some((p) => p.re.test(sample)));
+    assert.ok(
+      !msgraph.cliAbortPatterns?.some((p) => p.re.test("see https://www.microsoft.com/link")),
+    );
   });
   it("flattens Teams HTML to text", () => {
     assert.equal(

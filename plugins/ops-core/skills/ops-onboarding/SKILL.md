@@ -11,7 +11,7 @@ A machine without the suite starts with the bootstrap in the repository's `AGENT
 
 1. Run `ops doctor --json`. Every row that isn't `OK` has a `fix`.
 2. Apply fixes yourself: `ops setup <plugin> --yes` for missing CLIs (`--optional` for feature-only tools), `ops status` or `ops serve --restart` for the read server (both refresh when HEAD moved), `ops install` for the loader or token.
-3. Hand sign-ins to the user. Their fix reads `in your terminal: <command>`, because they open a browser, show a device code or prompt for a pasted token. Ask the user to run it in Cursor's terminal (`` Ctrl+` ``). Never take a token in chat or run a sign-in that would pass one through your tools.
+3. Hand sign-ins to the user when the fix needs a browser, device code or pasted token (`in your terminal: <command>`). Ask them to run it in Cursor's terminal (`` Ctrl+` ``). Never take a token in chat. Exception: Microsoft Graph re-consent may use `login-browser.ts` plus cursor-ide-browser for the Entra consent page only (see `msgraph-setup`); MFA and passwords stay with the user.
 4. Run the doctor again until no `FAIL` remains for the providers the user wants. Skipped providers can stay failing; say which.
 5. Verify from chat: call `control_status` and, for each signed-in provider, its `onboarding.whoami` read tool (for example `github_whoami`).
 6. Set the user profile if `control_profile_get` returns none: ask with AskQuestion which expertise level describes the user (senior software engineer, software engineer, technical, not technical) and their role, then save it with `control_profile_set`. Every later conversation starts with it.
@@ -36,7 +36,7 @@ You can't edit `~/.ops/config.json` (the guardrails deny it). Ask what the user 
 | DigitalOcean | custom-scoped read token: `doctl auth init --context ops-read`, `args: ["--context","ops-read"]` | `doctl auth init --context ops-write`, `args: ["--context","ops-write"]` |
 | AWS | SSO profile with ReadOnlyAccess: `args: ["--profile","acme-readonly"]` | scoped deploy role: `args: ["--profile","acme-deployer"]` |
 | Vercel | `args: ["--global-config","C:/Users/<you>/.ops/vercel-read"]` + `vercel login` with that flag | default `vercel login` |
-| Microsoft Graph | the active `m365 login` connection (shared: m365 can't pick an account per process) | same; writes rely on approvals and `msgraph.scope.allowedRecipientDomains` (see `msgraph-setup`) |
+| Microsoft Graph | the active m365 connection via `login-browser.ts` / `msgraph-setup` (shared: m365 can't pick an account per process) | same; writes rely on approvals and `msgraph.scope.allowedRecipientDomains` |
 
 Also set scope guards: `github.scope.owners`, `vercel.scope.teamId`, `aws.scope.allowedAccounts` / `allowedRegions`, `digitalocean.scope.protectedTags`, `msgraph.scope.allowedRecipientDomains`.
 

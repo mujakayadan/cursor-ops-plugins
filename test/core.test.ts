@@ -95,7 +95,7 @@ describe("cli", () => {
     assert.deepEqual(tryParseJson(r.stdout), { ok: 1 });
   });
   it("kills the child when an abort pattern matches", async () => {
-    const aborted = await runCommand(
+    const result = await runCommand(
       "node",
       [
         "-e",
@@ -111,8 +111,24 @@ describe("cli", () => {
         ],
       },
     );
-    assert.equal(aborted.aborted, "device-code abort");
-    assert.ok(!aborted.timedOut);
+    assert.equal(result.abortMessage, "device-code abort");
+    assert.ok(!result.timedOut);
+  });
+  it("still matches an abort pattern that straddles the scan budget", async () => {
+    const pad = "x".repeat(8100);
+    const result = await runCommand(
+      "node",
+      [
+        "-e",
+        `process.stdout.write(${JSON.stringify(`${pad}https://www.microsoft.com/link hang\\n`)}); setInterval(()=>{}, 1000)`,
+      ],
+      {
+        timeoutMs: 5000,
+        abortPatterns: [{ re: /microsoft\.com\/link/i, message: "near-limit abort" }],
+      },
+    );
+    assert.equal(result.abortMessage, "near-limit abort");
+    assert.ok(!result.timedOut);
   });
   it("passes shell metacharacters through literally", async () => {
     const r = await runCommand("node", [

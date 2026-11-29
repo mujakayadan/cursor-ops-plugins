@@ -1536,7 +1536,8 @@ const provider: Provider = {
   baseEnv: { NO_COLOR: "1", CLIMICROSOFT365_NOUPDATE: "1" },
   cliAbortPatterns: [
     {
-      re: /microsoft\.com\/(?:link|devicelogin)|aka\.ms\/devicelogin|enter the code\s+\S+\s+to authenticate/i,
+      // Require URL + code phrase so mail/Teams bodies with a lone microsoft.com/link do not abort.
+      re: /(?:microsoft\.com\/(?:link|devicelogin)|aka\.ms\/devicelogin)[\s\S]{0,200}?enter the code\s+\S+\s+to authenticate/i,
       message:
         "m365 needs interactive re-login (device-code / expired refresh). Do not wait or retry Graph tools. Follow msgraph-setup: run `node plugins/ops-msgraph/login-browser.ts --connectionName <email>` and complete consent in cursor-ide-browser (or the user's browser).",
     },

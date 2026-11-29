@@ -96,7 +96,7 @@ export function makeContext(
       ...(cwd !== undefined ? { cwd } : {}),
       ...(provider.cliAbortPatterns ? { abortPatterns: provider.cliAbortPatterns } : {}),
     });
-    if (result.aborted) throw new ToolError(result.aborted);
+    if (result.abortMessage) throw new ToolError(result.abortMessage);
     if (result.timedOut) throw new ToolError(`${provider.bin} timed out after ${timeoutMs}ms`);
     if (result.code === null || !okCodes.includes(result.code)) {
       const detail = redact((result.stderr || result.stdout || "").trim()).slice(0, 2000);

@@ -69,22 +69,22 @@ const child = spawn(command, [...prefixArgs, ...loginArgs], {
 let urlPrinted = false;
 const urlRe = /https:\/\/login\.microsoftonline\.com\/[^\s"']+\/oauth2\/authorize\?[^\s"']+/i;
 
-function consider(line: string): void {
+function emitAuthUrlFromLine(line: string): void {
   if (urlPrinted) return;
   const m = line.match(urlRe);
   if (!m) return;
   urlPrinted = true;
-  // Single machine-readable line for agents; human hint on stderr.
+  // Machine-readable for agents; do not paste this URL into chat.
   process.stdout.write(`OPS_MSGRAPH_AUTH_URL=${m[0]}\n`);
   console.error(
-    "Open OPS_MSGRAPH_AUTH_URL in a browser (cursor-ide-browser is fine). Waiting for localhost callback…",
+    "Open OPS_MSGRAPH_AUTH_URL in a browser (cursor-ide-browser is fine). Do not paste the URL into chat. Waiting for localhost callback…",
   );
 }
 
 const out = createInterface({ input: child.stdout });
 const err = createInterface({ input: child.stderr });
-out.on("line", consider);
-err.on("line", consider);
+out.on("line", emitAuthUrlFromLine);
+err.on("line", emitAuthUrlFromLine);
 
 const timer = setTimeout(() => {
   console.error(`Timed out after ${timeoutMs}ms waiting for browser login.`);

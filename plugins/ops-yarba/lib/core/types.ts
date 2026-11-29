@@ -187,10 +187,16 @@ export interface Onboarding {
   whoami?: string;
   /** Read tool returning `{ ready }` (or `{ engines }`) for a local toolchain. */
   status?: string;
-  /** Sign-in the user completes in their own terminal (browser, device code or pasted token). */
+  /** Sign-in command for ops doctor (provider CLI login). Never pass tokens through chat. */
   signIn?: { command: string; note?: string };
   /** Skill with the full setup walkthrough. */
   skill?: string;
+}
+
+/** Kill a CLI child when stdout/stderr matches; `message` becomes `CommandResult.abortMessage`. */
+export interface AbortPattern {
+  re: RegExp;
+  message: string;
 }
 
 export interface Provider {
@@ -201,11 +207,11 @@ export interface Provider {
   baseArgs?: string[];
   baseEnv?: Record<string, string>;
   /**
-   * Kill a hanging CLI as soon as stdout/stderr matches (e.g. m365 device-code
-   * re-auth prompts) and surface `message` as a ToolError instead of waiting
-   * for the execution timeout.
+   * Fail fast when a CLI prints an interactive prompt that would hang MCP
+   * (e.g. m365 device-code). Matching only considers the first characters of
+   * output so large Graph payloads cannot false-trigger.
    */
-  cliAbortPatterns?: { re: RegExp; message: string }[];
+  cliAbortPatterns?: AbortPattern[];
   /** Extra binaries the tools need besides `bin`. */
   requires?: string[];
   /** Install recipes for `bin` and `requires`. */

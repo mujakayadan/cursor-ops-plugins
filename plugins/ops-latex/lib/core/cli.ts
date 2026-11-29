@@ -3,9 +3,15 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { toolsDir } from "./config.ts";
+import type { AbortPattern } from "./types.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const SHIM_EXTENSIONS = [".cmd", ".bat", ".ps1"];
+/** Only scan this many leading output characters for abort patterns (prompts appear first). */
+const ABORT_SCAN_CHARS = 8192;
+/** Sliding window kept for multi-chunk prompt matching. */
+const ABORT_WINDOW_CHARS = 4096;
+const ABORT_KILL_GRACE_MS = 2000;
 
 export interface ResolvedBinary {
   command: string;
@@ -17,15 +23,8 @@ export interface CommandResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
-  /** Set when an `abortPatterns` entry matched and the child was killed. */
-  aborted?: string;
-}
-
-export interface AbortPattern {
-  /** Matched against accumulating stdout+stderr (case-insensitive recommended). */
-  re: RegExp;
-  /** Thrown via ToolError by the MCP wrapper when this pattern appears. */
-  message: string;
+  /** Abort-pattern message when the child was killed for an interactive hang. */
+  abortMessage?: string;
 }
 
 export interface RunOptions {
@@ -33,7 +32,7 @@ export interface RunOptions {
   timeoutMs?: number;
   input?: string | undefined;
   cwd?: string | undefined;
-  /** Kill the child as soon as stdout/stderr matches; `aborted` is set on the result. */
+  /** Kill the child as soon as early stdout/stderr matches; sets `abortMessage`. */
   abortPatterns?: AbortPattern[];
 }
 
@@ -155,6 +154,31 @@ export function resolveBinary(name: string): ResolvedBinary {
   throw new Error(`Required CLI "${name}" was not found. Run \`ops setup\` to install it.`);
 }
 
+function killTree(child: ReturnType<typeof spawn>): void {
+  try {
+    child.kill();
+  } catch {
+    /* already exited */
+  }
+  if (IS_WINDOWS && child.pid) {
+    try {
+      const taskkill = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+      execFileSync(taskkill, ["/pid", String(child.pid), "/t", "/f"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      /* process already gone */
+    }
+  } else {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      /* already exited */
+    }
+  }
+}
+
 /** Run a CLI with an argv array (no shell interpolation). Never rejects for non-zero exit codes. */
 export function runCommand(
   bin: string,
@@ -173,23 +197,42 @@ export function runCommand(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    let aborted: string | undefined;
-    let combined = "";
+    let abortMessage: string | undefined;
+    let scanned = 0;
+    let window = "";
+    let abortArmed = Boolean(abortPatterns?.length);
+    let escalate: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      killTree(child);
     }, timeoutMs);
+
+    const finishKill = (message: string) => {
+      if (abortMessage) return;
+      abortMessage = message;
+      abortArmed = false;
+      child.kill();
+      escalate = setTimeout(() => killTree(child), ABORT_KILL_GRACE_MS);
+    };
 
     const onChunk = (d: Buffer, stream: "stdout" | "stderr") => {
       const text = d.toString();
       if (stream === "stdout") stdout += text;
       else stderr += text;
-      if (!abortPatterns?.length || aborted) return;
-      combined += text;
+      if (!abortArmed || !abortPatterns?.length) return;
+      const room = ABORT_SCAN_CHARS - scanned;
+      if (room <= 0) {
+        abortArmed = false;
+        return;
+      }
+      const slice = text.length > room ? text.slice(0, room) : text;
+      scanned += text.length;
+      if (scanned >= ABORT_SCAN_CHARS) abortArmed = false;
+      window = (window + slice).slice(-ABORT_WINDOW_CHARS);
       for (const pattern of abortPatterns) {
-        if (pattern.re.test(combined)) {
-          aborted = pattern.message;
-          child.kill();
+        pattern.re.lastIndex = 0;
+        if (pattern.re.test(window)) {
+          finishKill(pattern.message);
           return;
         }
       }
@@ -199,14 +242,16 @@ export function runCommand(
     child.stderr.on("data", (d: Buffer) => onChunk(d, "stderr"));
     child.on("error", (err) => {
       clearTimeout(timer);
+      if (escalate) clearTimeout(escalate);
       reject(err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (escalate) clearTimeout(escalate);
       resolvePromise(
-        aborted === undefined
+        abortMessage === undefined
           ? { code, stdout, stderr, timedOut }
-          : { code, stdout, stderr, timedOut, aborted },
+          : { code, stdout, stderr, timedOut, abortMessage },
       );
     });
     if (input !== undefined) child.stdin.write(input);

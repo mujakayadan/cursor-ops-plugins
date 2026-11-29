@@ -26,7 +26,7 @@ m365 cli config set --key authType --value browser
 m365 signs in with an Entra app registration the user owns. Either run `m365 setup` and let it create one, or register it by hand in the Entra admin center (App registrations, New registration):
 
 - Supported account types: "Accounts in any organizational directory and personal Microsoft accounts" when the user also wants a personal Outlook.com account; otherwise "this organizational directory only".
-- Authentication: add the **Mobile and desktop applications** platform with redirect URI **`http://localhost`** (required for `--authType browser`), and set "Allow public client flows" to Yes. Also keep `https://login.microsoftonline.com/common/oauth2/nativeclient` if you use other public-client flows.
+- Authentication: add the **Mobile and desktop applications** platform with redirect URI **`http://localhost`** (required for `--authType browser`), and set "Allow public client flows" to Yes.
 - API permissions, Microsoft Graph, delegated: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `People.Read`, `Chat.ReadWrite`, `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `offline_access`. `ChannelMessage.Read.All` (reading channel posts) needs admin consent; leave it out if the user can't get it.
 
 Personal accounts only support the mail, calendar and profile permissions; Teams tools work with work or school accounts only.
@@ -41,20 +41,22 @@ From the suite checkout, start browser login (prints `OPS_MSGRAPH_AUTH_URL=…` 
 
 ```powershell
 # Personal MSA (Outlook.com)
-node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant consumers --appId <app-id>
+node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant consumers
 
 # Work / school
-node plugins/ops-msgraph/login-browser.ts --connectionName you@contoso.com --tenant <tenant-id> --appId <app-id>
+node plugins/ops-msgraph/login-browser.ts --connectionName you@contoso.com --tenant <tenant-id>
 ```
+
+`--appId` / `--tenant` may be omitted when already set via `CLIMICROSOFT365_ENTRAAPPID`, `CLIMICROSOFT365_TENANT`, or m365 config (`m365 setup`). Pass `--appId` explicitly when several apps exist.
 
 ### Agent automation (preferred when Graph auth is dead)
 
 1. Start `login-browser.ts` in the background (long `block_until_ms` or background + await).
-2. Read stdout for a line `OPS_MSGRAPH_AUTH_URL=https://login.microsoftonline.com/...`.
+2. Read stdout for a line `OPS_MSGRAPH_AUTH_URL=https://login.microsoftonline.com/...`. Do **not** paste that URL into chat.
 3. Open that URL with **cursor-ide-browser** (`browser_navigate`). This is allowed for Entra consent only — not for reading mail in Outlook Web or driving Outlook UI.
 4. Snapshot the page:
    - Account picker → click the matching account.
-   - Stay signed in / consent / Accept → click Accept.
+   - Consent / Accept → show the user the account and requested scopes from the page, get a clear yes, then click Accept.
    - Password or MFA challenge → **stop and ask the user** to complete that step in the IDE browser tab (do not scrape or store secrets).
 5. After redirect to `http://localhost:…` success page, wait until `login-browser.ts` exits 0.
 6. Call `msgraph_whoami` (and `msgraph_connection_use` if the wrong account is active).

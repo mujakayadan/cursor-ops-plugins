@@ -30,7 +30,7 @@ On any machine with Cursor, tell the agent:
 
 > Set up https://github.com/mujakayadan/cursor-ops-plugins on this machine.
 
-The agent follows [AGENTS.md](AGENTS.md#set-up-the-suite-on-this-machine): it installs Git, Node and pnpm if needed, clones the repo, installs the suite and the provider CLIs, and after the restart it checks everything with `ops doctor` and fixes what fails. You do three things: accept the approval prompts, quit and reopen Cursor once when asked, and complete the provider sign-ins it hands you in the terminal (browser, device code or pasted token, so no credential passes through the chat). To do it by hand, see [Setup](#setup-any-machine).
+The agent follows [AGENTS.md](AGENTS.md#set-up-the-suite-on-this-machine): it installs Git, Node and pnpm if needed, clones the repo, installs the suite and the provider CLIs, and after the restart it checks everything with `ops doctor` and fixes what fails. You do three things: accept the approval prompts, quit and reopen Cursor once when asked, and complete the provider sign-ins it hands you (browser, device code or pasted token — no credential in chat). Microsoft Graph uses browser login and aborts device-code hangs; see [Microsoft 365](#microsoft-365). To do it by hand, see [Setup](#setup-any-machine).
 
 ## Architecture
 
