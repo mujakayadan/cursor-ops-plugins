@@ -12,17 +12,19 @@ Editable baseline for `readme-authoring`. Tune any setting or rule here to updat
 | `dark_color` | `1A1B27` | Slate badge color for secondary metadata |
 | `neutral_color` | `181717` | Charcoal badge color (GitHub, runtime, CLI) |
 | `highlight_color` | `30A2FF` | Cyan highlight for secondary callouts |
-| `hero_badge_cap` | `6` | Keep hero chips to 3–6 honest signals |
-| `tone` | `natural-engineer` | Direct, conversational, em-dashes (`—`), zero marketing fluff |
-| `card_grid` | `2-column` | HTML `<table>` with `width="50%" valign="top"` for 2–6 feature cards |
+| `hero_badge_cap` | `6` | Keep hero chips to 3 to 6 honest signals |
+| `tone` | `friendly-natural` | Warm, natural, conversational, zero marketing fluff |
+| `no_em_dashes` | `true` | Never use em-dashes or en-dashes in prose; use commas, colons, or short sentences |
+| `card_grid` | `2-column` | HTML `<table>` with `width="50%" valign="top"` for 2 to 6 feature cards |
 | `diagrams` | `mermaid` | `flowchart LR` / `TD` for pipelines; ASCII tree for directory layouts |
 
 ## Voice and style
 
-- **Talk like an engineer, not a press release.** Skip "seamlessly empowers", "next-generation", "cutting-edge", "robust and scalable", and "in today's ecosystem". Say what the thing does, why it exists, and what breaks without it.
-- **Vary sentence rhythm.** Pair a short punchy sentence with a longer concrete one. Use em-dashes (`—`) for asides and middle dots (`·`) in compact taglines.
+- **Sound friendly and natural, not robotic or formal.** Write the way a helpful teammate explains things over coffee. Skip "seamlessly empowers", "next-generation", "cutting-edge", "robust and scalable", and "in today's ecosystem". Say plainly what the project does, why it's useful, and how to run it.
+- **No em-dashes.** Never use `—` or `–` in sentences, taglines, or list items (not even for empty table cells; use `-` or `n/a` instead). Use commas, periods, colons, or parentheses so the writing feels relaxed and natural.
+- **Keep sentences varied and human.** Mix short, clear sentences with helpful explanations. Use middle dots (`·`) in compact taglines if helpful.
 - **Bold lead-ins for scannable bullets.** Write `- **Zero runtime deps.** Built on Node 24 built-ins only.` rather than flat unanchored bullets.
-- **Light personality is welcome when earned.** Dry, understated humor fits in small doses—never at the expense of clarity.
+- **Light personality is welcome.** A touch of warmth or understated humor goes a long way, as long as everything stays clear and easy to follow.
 - **Current state only.** Describe how the code works right now. No history narration ("previously", "replaced", "no longer"), migration essays, or roadmap promises.
 
 ## Hero block template
@@ -41,7 +43,7 @@ Editable baseline for `readme-authoring`. Tune any setting or rule here to updat
 </p>
 ```
 
-Follow the hero with a `---` divider (or tight 2–3 sentence hook) that states the problem in one breath and what the project does in the next.
+Follow the hero with a `---` divider and a short, welcoming 2 to 3 sentence intro that explains the problem in plain terms and what the project does about it.
 
 ## Chips and badges
 
@@ -59,7 +61,7 @@ Follow the hero with a `---` divider (or tight 2–3 sentence hook) that states 
 
 ### 1. Why / comparison table
 
-When replacing manual glue or bridging incompatible systems, put a compact comparison table near the top so a reader sees the gap in five seconds.
+When replacing manual glue or bridging incompatible systems, put a compact comparison table near the top so a reader sees the difference in five seconds.
 
 ### 2. Two-column capability cards
 
@@ -70,12 +72,12 @@ For 2, 4, or 6 equal-weight modules or capabilities, use a clean 2-column HTML g
   <tr>
     <td width="50%" valign="top">
       <h3>Module or capability</h3>
-      <p>Two crisp sentences explaining what it owns and why it matters.</p>
+      <p>Two short, friendly sentences explaining what it does and why you'd reach for it.</p>
       <p><code>src/module/</code></p>
     </td>
     <td width="50%" valign="top">
       <h3>Second capability</h3>
-      <p>Concrete details—exact names, no hand-waving.</p>
+      <p>Concrete details with exact names and zero hand-waving.</p>
       <p><code>src/other/</code></p>
     </td>
   </tr>
@@ -84,7 +86,7 @@ For 2, 4, or 6 equal-weight modules or capabilities, use a clean 2-column HTML g
 
 ### 3. Quick start
 
-Put runnable commands early. Every command, flag, and script name must exist in the repo right now. Use neutral placeholders (`~/code/app`, `<owner>/<repo>`, `example.com`)—never personal home directories or secrets.
+Put runnable commands early. Every command, flag, and script name must exist in the repo right now. Use neutral placeholders (`~/code/app`, `<owner>/<repo>`, `example.com`), and never include personal home directories or secrets.
 
 ### 4. Architecture and layout
 
