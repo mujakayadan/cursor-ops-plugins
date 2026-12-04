@@ -96,7 +96,7 @@ describe("gitops branch guardrails", () => {
       env: withoutGitRepoEnv({ ...process.env, ...IDENTITY }),
     });
   const decideIn = (cwd: string, command: string) =>
-    evaluateShell(normalizeCommand(command), SHELL_RULES, { cwd }).permission;
+    evaluateShell(normalizeCommand(command), SHELL_RULES, { cwd, command }).permission;
 
   it("blocks commits and pushes on env branches, not on feature branches", () => {
     const dir = mkdtempSync(join(tmpdir(), "ops-gitops-"));
@@ -115,6 +115,46 @@ describe("gitops branch guardrails", () => {
       assert.equal(decideIn(dir, "git push -u origin t/feat/x"), "allow");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("resolves target worktree via -C, cd, and Push-Location/Pop-Location", () => {
+    const envRepo = mkdtempSync(join(tmpdir(), "ops-gitops-env-"));
+    const featRepo = mkdtempSync(join(tmpdir(), "ops-gitops-feat-"));
+    try {
+      git(envRepo, "init", "-q", "-b", "dev");
+      git(envRepo, "commit", "-q", "--allow-empty", "-m", "init");
+      git(featRepo, "init", "-q", "-b", "t/feat/worktree");
+      git(featRepo, "commit", "-q", "--allow-empty", "-m", "init");
+
+      // Targeting a feature worktree from an env-branch workspace cwd is allowed.
+      assert.equal(decideIn(envRepo, `git -C "${featRepo}" commit -m "feat: ok"`), "allow");
+      assert.equal(
+        decideIn(envRepo, `git -C "${featRepo}" push -u origin t/feat/worktree`),
+        "allow",
+      );
+      assert.equal(
+        decideIn(envRepo, `Push-Location "${featRepo}"; git commit -m "feat: ok"; git push`),
+        "allow",
+      );
+
+      // Commands after Pop-Location back onto the env branch are still denied.
+      assert.equal(
+        decideIn(
+          envRepo,
+          `Push-Location "${featRepo}"; git commit -m "feat: ok"; Pop-Location; git push`,
+        ),
+        "deny",
+      );
+
+      // Entering an env-branch repo from a feature workspace cwd is denied.
+      assert.equal(decideIn(featRepo, `cd "${envRepo}" && git commit -m "fix: bad"`), "deny");
+      assert.equal(decideIn(featRepo, `git -C "${envRepo}" push`), "deny");
+
+      // Unresolvable dynamic -C falls back to the workspace cwd.
+      assert.equal(decideIn(envRepo, 'git -C "$WT_DIR" commit -m "feat: x"'), "deny");
+    } finally {
+      rmSync(envRepo, { recursive: true, force: true });
+      rmSync(featRepo, { recursive: true, force: true });
     }
   });
   it("honors cwd even when GIT_DIR points at another repo", () => {

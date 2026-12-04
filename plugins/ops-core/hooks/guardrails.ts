@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { isAbsolute, resolve } from "node:path";
 import type { Decision, HookPayload, ShellRule } from "../lib/core/types.ts";
 
 const PROTECTED_BRANCHES = "(?:main|master|dev|qa|staging|production|prod|release|develop|trunk)";
@@ -26,7 +27,8 @@ export const BRANCH_TYPES = [
 ] as const;
 
 // `git` plus global options such as `-C dir` or `--no-pager`, before the subcommand.
-const GIT = String.raw`\bgit(?:\.exe)?(?:\s+(?:-C|-c)\s+\S+|\s+--(?:git-dir|work-tree|no-pager|bare)(?:=\S+)?)*\s+`;
+const GIT_ARG = String.raw`(?:"[^"]+"|'[^']+'|\S+)`;
+const GIT = String.raw`\bgit(?:\.exe)?(?:\s+(?:-C|-c)\s+${GIT_ARG}|\s+--(?:git-dir|work-tree|no-pager|bare)(?:=${GIT_ARG})?)*\s+`;
 
 // Start of a command: beginning, after a separator or quote (`bash -c "..."`), or after a prefix like sudo.
 const CMD = String.raw`(?:^|[;&|(\x60"']\s*|\b(?:sudo|doas|exec|env|nohup|xargs)\s+(?:\S+=\S+\s+)*)`;
@@ -175,10 +177,166 @@ export function currentBranch(cwd: string | undefined): string | undefined {
 }
 
 const ENV_BRANCH_RE = new RegExp(`^${ENV_BRANCHES}$`, "i");
-const onEnvBranch = (p: HookPayload): boolean => {
-  const cwd = p.cwd || p.workspace_roots?.[0];
-  return Boolean(cwd) && ENV_BRANCH_RE.test(currentBranch(cwd) ?? "");
-};
+const DYNAMIC_REF_RE = /[$%`]|\$\(/;
+
+function unquoteArg(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function splitShellSegments(command: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i] ?? "";
+    const next = command[i + 1] ?? "";
+    if (quote) {
+      current += ch;
+      if (ch === quote && command[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      i += 1;
+      continue;
+    }
+    if (ch === ";" || ch === "|" || ch === "\n") {
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) segments.push(current.trim());
+  return segments;
+}
+
+function tokenizeArgs(segment: string): string[] {
+  const tokens: string[] = [];
+  const reTok = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null = reTok.exec(segment);
+  while (match) {
+    tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+    match = reTok.exec(segment);
+  }
+  return tokens;
+}
+
+function resolveTargetDir(base: string | undefined, target: string): string | undefined {
+  const clean = unquoteArg(target);
+  if (!clean || DYNAMIC_REF_RE.test(clean)) return undefined;
+  if (isAbsolute(clean)) return clean;
+  return base ? resolve(base, clean) : undefined;
+}
+
+function resolveGitRepoForSegment(
+  segment: string,
+  activeCwd: string | undefined,
+  fallbackCwd: string | undefined,
+): string | undefined {
+  const tokens = tokenizeArgs(segment);
+  const gitIdx = tokens.findIndex((t) => /^git(?:\.exe)?$/i.test(t));
+  if (gitIdx === -1) return activeCwd ?? fallbackCwd;
+
+  let effectiveCwd = activeCwd;
+  for (let i = gitIdx + 1; i < tokens.length; i += 1) {
+    const tok = tokens[i] ?? "";
+    if (!tok.startsWith("-")) break;
+    if (tok === "-C") {
+      const next = tokens[i + 1];
+      if (!next) return fallbackCwd;
+      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, next);
+      if (!resolved) return fallbackCwd;
+      effectiveCwd = resolved;
+      i += 1;
+      continue;
+    }
+    if (tok.startsWith("-C") && tok.length > 2) {
+      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, tok.slice(2));
+      if (!resolved) return fallbackCwd;
+      effectiveCwd = resolved;
+      continue;
+    }
+    if (tok === "-c" || tok === "--git-dir" || tok === "--work-tree") {
+      i += 1;
+    }
+  }
+  return effectiveCwd ?? fallbackCwd;
+}
+
+function gitTargetsEnvBranch(p: HookPayload, ruleRe: RegExp): boolean {
+  const baseCwd = p.cwd || p.workspace_roots?.[0];
+  if (!p.command) {
+    return Boolean(baseCwd) && ENV_BRANCH_RE.test(currentBranch(baseCwd) ?? "");
+  }
+
+  const normalized = normalizeCommand(p.command);
+  const dirStack: Array<string | undefined> = [baseCwd];
+  let uncertain = false;
+
+  for (const rawSegment of splitShellSegments(normalized)) {
+    const segment = rawSegment
+      .replace(/^(?:try|finally)\s*\{\s*/i, "")
+      .replace(/\}$/, "")
+      .trim();
+    if (!segment) continue;
+
+    if (/^(?:popd|Pop-Location)(?:\s|$)/i.test(segment)) {
+      if (dirStack.length > 1) dirStack.pop();
+      continue;
+    }
+
+    const pushMatch = segment.match(
+      /^(?:pushd|Push-Location)\s+(?:-Path\s+)?("[^"]+"|'[^']+'|\S+)/i,
+    );
+    if (pushMatch?.[1]) {
+      const resolved = resolveTargetDir(dirStack.at(-1), pushMatch[1]);
+      if (!resolved) uncertain = true;
+      dirStack.push(resolved ?? baseCwd);
+      continue;
+    }
+
+    const cdMatch = segment.match(
+      /^(?:cd(?:\s+\/d)?|chdir|Set-Location|sl)\s+(?:-Path\s+)?("[^"]+"|'[^']+'|\S+)/i,
+    );
+    if (cdMatch?.[1]) {
+      const resolved = resolveTargetDir(dirStack.at(-1), cdMatch[1]);
+      if (!resolved) uncertain = true;
+      dirStack[dirStack.length - 1] = resolved ?? baseCwd;
+      continue;
+    }
+
+    if (!ruleRe.test(segment)) continue;
+    if (uncertain && baseCwd && ENV_BRANCH_RE.test(currentBranch(baseCwd) ?? "")) {
+      return true;
+    }
+    const targetCwd = resolveGitRepoForSegment(segment, dirStack.at(-1), baseCwd);
+    if (targetCwd && ENV_BRANCH_RE.test(currentBranch(targetCwd) ?? "")) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const PUSH_RULE_RE = re(`${GIT}push\\b(?!${A}\\s--tags${END})`, "");
+const COMMIT_RULE_RE = re(
+  `${GIT}(?:commit|merge|cherry-pick|revert|am)\\b(?!${A}\\s--(?:abort|quit|continue|skip)${END})`,
+  "",
+);
 
 /** `<github-user>/<type>/<kebab-name>` work branches (not environment branches). */
 export const WORK_BRANCH_RE = new RegExp(
@@ -206,19 +364,16 @@ export const GITOPS_RULES: ShellRule[] = [
   {
     id: "git-push-from-env-branch",
     decision: "deny",
-    re: re(`${GIT}push\\b(?!${A}\\s--tags${END})`, ""),
-    when: onEnvBranch,
+    re: PUSH_RULE_RE,
+    when: (p) => gitTargetsEnvBranch(p, PUSH_RULE_RE),
     reason:
       "You are on an environment branch; pushing it bypasses the PR flow. Create a `<user>/<type>/<name>` branch first.",
   },
   {
     id: "git-commit-env-branch",
     decision: "deny",
-    re: re(
-      `${GIT}(?:commit|merge|cherry-pick|revert|am)\\b(?!${A}\\s--(?:abort|quit|continue|skip)${END})`,
-      "",
-    ),
-    when: onEnvBranch,
+    re: COMMIT_RULE_RE,
+    when: (p) => gitTargetsEnvBranch(p, COMMIT_RULE_RE),
     reason:
       "No direct commits on environment branches (main, dev, qa, staging). Run `git switch -c <user>/<type>/<name>` and commit there.",
   },
