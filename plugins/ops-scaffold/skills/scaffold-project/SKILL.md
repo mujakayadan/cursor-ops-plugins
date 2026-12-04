@@ -57,7 +57,7 @@ Backend profiles commit `openapi.json` as the API contract. For `python/backend`
 With `initialize_git` the template makes the initial commit on `main` before installing hooks. From then on, `main` and `dev` change only through pull requests.
 
 ## 5. Publish (when the user chose a visibility)
-Follow the `gitops-workflow` skill (ops-github): `github_repo_create` with the chosen `visibility` and `source` set to the project path pushes `main`. Then `github_repo_bootstrap` creates `dev` (plus any qa/staging the user asked for), the merge settings, labels and rulesets. Pass the CI job names as `requiredChecks`: `verify`, plus `api-compat` for backend profiles.
+Follow the `gitops-workflow` skill (ops-github): `github_repo_create` with the chosen `visibility` and `source` set to the project path pushes `main`. Then `github_repo_bootstrap` creates `dev` (plus any qa/staging the user asked for), the merge settings, labels and rulesets (if the repo already exists empty on GitHub, pass `source` directly to `github_repo_bootstrap`). Pass the CI job names as `requiredChecks`: `verify`, plus `api-compat` for backend profiles.
 
 ## 6. Architecture and plan
 For applications and services (`python/backend`, `java/backend`, `typescript/next`), continue with the `architecture-blueprint` skill (ops-architecture). It interviews the user, researches and vets open source for exemplars and reusable components (`oss-research`, ops-oss), then writes `ARCHITECTURE.md`, the ADRs, the runbook and `TODO.md`, and syncs the plan to GitHub issues. Offer it for Python packages and for Java programs and libraries too; there the deployment section describes distribution rather than infrastructure. Skip it only when the user declines.
