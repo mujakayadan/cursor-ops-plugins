@@ -71,3 +71,9 @@ known-third-party = ["alembic"]
 
 [tool.ty.environment]
 python-version = "{{ python_version }}"
+{%- if profile == "backend" %}
+
+[tool.uv]
+# fastapi 0.165.x calls opentelemetry._logs.get_logger positionally, which breaks in 1.46.0.
+constraint-dependencies = ["opentelemetry-api>=1.45.3,<1.46"]
+{%- endif %}
