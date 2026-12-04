@@ -392,7 +392,7 @@ export function parseGitHubRemote(url: string): string | undefined {
 }
 
 function normalizedRealPath(path: string): string {
-  const real = realpathSync(path);
+  const real = realpathSync.native(path);
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
