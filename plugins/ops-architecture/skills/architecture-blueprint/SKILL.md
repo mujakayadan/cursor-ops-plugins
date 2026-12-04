@@ -68,7 +68,7 @@ Copy each template, fill every section, and delete every `<!-- guide: ... -->` c
 
 **Decisions.** Write an ADR for each choice a reasonable engineer could have made differently: cloud and region strategy, compute model, each data store, identity, tenancy, messaging, infrastructure-as-code tool, observability stack. ADR 0001 (`docs/adr/0001-record-architecture-decisions.md`) records that architecture decisions live in `docs/adr/`. Section 17 links every ADR. New ADRs start as Proposed and become Accepted when the user approves.
 
-**Stack.** Use the scaffolded stack: language, framework, toolchain, CI, GitOps branches, release-please and the `openapi.json` contract. Name exact managed services, versions, sizes and limits.
+**Stack.** Use the scaffolded stack: language, framework, toolchain, CI, GitOps branches (`dev` -> `main`), automated GitHub releases, and the `openapi.json` contract. Name exact managed services, versions, sizes and limits.
 
 **Current state only.** Write in the present tense with no history or change narration. When a decision changes later, update the documents and rewrite the ADR; git keeps the past.
 

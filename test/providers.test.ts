@@ -122,14 +122,11 @@ describe("github gitops merge rules", () => {
     assert.equal(mergeMethodFor("dev", "muja/feat/login", "auto"), "squash");
     assert.equal(mergeMethodFor("dev", "muja/feat/login", "merge"), "merge");
     assert.equal(mergeMethodFor("main", "dev", "auto"), "merge");
-    assert.equal(mergeMethodFor("dev", "main", "auto"), "merge");
     assert.equal(mergeMethodFor("main", "dependabot/npm_and_yarn/x-1.2.3", "auto"), "merge");
-    assert.equal(mergeMethodFor("main", "release-please--branches--main", "auto"), "merge");
   });
   it("refuses feature branches into main and squashed promotions", () => {
     assert.throws(() => mergeMethodFor("main", "muja/feat/login", "auto"), /must target dev/);
     assert.throws(() => mergeMethodFor("main", "dev", "squash"), /merge commit/);
-    assert.throws(() => mergeMethodFor("dev", "main", "squash"), /merge commit/);
   });
   it("requires every check to pass", () => {
     assertChecksGreen([

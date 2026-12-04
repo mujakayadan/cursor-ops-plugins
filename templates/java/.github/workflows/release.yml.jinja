@@ -1,0 +1,13 @@
+{% include 'templates/_shared/github/release.yml.jinja' %}{% if docker %}{% raw %}
+  image:
+    needs: release
+    if: needs.release.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.release.outputs.tag_name }}
+{% endraw %}{% endif %}

@@ -31,4 +31,4 @@ pnpm run ci                  # plugin validation, unit tests, evals
 Use `node scripts/test-templates.ts --only java/backend --keep` to inspect a single rendered case.
 
 ## Release
-Template changes ship with the suite: merge the work branch into `dev`, promote `dev` to `main`, and merge the release-please PR, which tags `vX.Y.Z`. `copier update` in generated projects moves to the newest tag.
+Template changes ship with the suite: merge the work branch into `dev` and promote `dev` to `main`; the `release` workflow tags `vX.Y.Z` on `main`. `copier update` in generated projects moves to the newest tag.

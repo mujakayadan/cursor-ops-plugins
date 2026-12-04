@@ -44,15 +44,15 @@ const visibility = oneOf(
 /** Long-lived environment branches; everything else is `<user>/<type>/<name>`. */
 export const ENV_BRANCHES = ["main", "dev", "qa", "staging"] as const;
 const OPTIONAL_ENVS = ["qa", "staging"] as const;
-/** Heads `main` accepts: promotions from env branches and bot PRs (Dependabot, release-please). */
-const MAIN_SOURCES = /^(?:dev|qa|staging|dependabot\/.+|release-please--.+)$/;
+/** Heads `main` accepts: promotions from env branches and Dependabot. */
+const MAIN_SOURCES = /^(?:dev|qa|staging|dependabot\/.+)$/;
 const isEnvBranch = (b: string): boolean => (ENV_BRANCHES as readonly string[]).includes(b);
 
 export type MergeMethod = "squash" | "merge";
 
 /**
- * GitOps merge rules: features squash into `dev`; promotions and syncs between env branches
- * use merge commits so the branches never diverge; `main` only accepts promotions and bots.
+ * GitOps merge rules: features squash into `dev`; promotions into `main` use merge commits so
+ * branches never diverge; `main` only accepts promotions and Dependabot.
  */
 export function mergeMethodFor(
   base: string,
@@ -61,7 +61,7 @@ export function mergeMethodFor(
 ): MergeMethod {
   if (base === "main" && !MAIN_SOURCES.test(head)) {
     throw new ToolError(
-      `main only accepts pull requests from dev, qa, staging, dependabot/* or release-please--*; "${head}" must target dev.`,
+      `main only accepts pull requests from dev, qa, staging or dependabot/*; "${head}" must target dev.`,
     );
   }
   const needsMerge = base === "main" || isEnvBranch(head);
@@ -800,7 +800,7 @@ const tools = [
     title: "Merge pull request",
     tier: "write",
     description:
-      "Merge a pull request under the GitOps rules: all checks green, features squash into dev, promotions into main (from dev/qa/staging/bots only) use merge commits. Never bypasses protection (no --admin).",
+      "Merge a pull request under the GitOps rules: all checks green, features squash into dev, promotions into main (from dev/qa/staging or dependabot/* only) use merge commits. Never bypasses protection (no --admin).",
     input: obj(
       {
         repo,
@@ -984,7 +984,7 @@ const tools = [
         { parse: "text" },
       );
 
-      // release-please and the main → dev sync open pull requests with the workflow token.
+      // GitHub Actions runs tag and release workflows on push to main without opening reverse PRs.
       await cli(
         [
           "api",
@@ -994,7 +994,7 @@ const tools = [
           "-f",
           "default_workflow_permissions=read",
           "-F",
-          "can_approve_pull_request_reviews=true",
+          "can_approve_pull_request_reviews=false",
         ],
         { parse: "text" },
       );
@@ -1052,13 +1052,8 @@ const tools = [
         );
       }
 
-      const secrets = await cli<{ name: string }[]>(
-        ["secret", "list", "-R", a.repo, "--json", "name"],
-        { parse: "json" },
-      ).catch(() => undefined);
-      const token = secrets?.some((s) => s.name === "GITOPS_TOKEN")
-        ? "present"
-        : "missing: add a fine-grained token (Contents and Pull requests: read/write on this repo) as the GITOPS_TOKEN Actions secret; until then, CI on release-please and main→dev sync PRs waits for approval in the Actions tab";
+      const secrets = undefined;
+      void secrets;
 
       return {
         repo: a.repo,
@@ -1069,7 +1064,6 @@ const tools = [
         labels: Object.keys(GITOPS_LABELS),
         rulesets,
         ...(project ? { project } : {}),
-        gitopsToken: token,
       };
     },
   }),
