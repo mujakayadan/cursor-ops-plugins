@@ -43,17 +43,14 @@ const base = {
   install_deps: false,
 };
 
-// The GitOps workflow, issue/PR templates and release config every CI-enabled project gets.
+// The GitOps workflow and issue/PR templates every CI-enabled project gets.
 const GITOPS_FILES = [
   ".github/workflows/pr-policy.yml",
-  ".github/workflows/sync-main-to-dev.yml",
-  ".github/workflows/release-please.yml",
+  ".github/workflows/release.yml",
   ".github/ISSUE_TEMPLATE/bug.yml",
   ".github/ISSUE_TEMPLATE/feature.yml",
   ".github/ISSUE_TEMPLATE/config.yml",
   ".github/pull_request_template.md",
-  "release-please-config.json",
-  ".release-please-manifest.json",
 ];
 
 const CASES: Case[] = [
@@ -160,7 +157,6 @@ const CASES: Case[] = [
       "AGENTS.md",
       ".vscode/extensions.json",
       ".github/ISSUE_TEMPLATE/bug.yml",
-      "release-please-config.json",
     ],
     absent: [
       "LICENSE",
