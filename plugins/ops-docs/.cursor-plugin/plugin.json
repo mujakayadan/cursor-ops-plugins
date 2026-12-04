@@ -2,7 +2,7 @@
   "name": "ops-docs",
   "displayName": "Ops: Docs Freshness",
   "version": "1.13.0",
-  "description": "Keeps documentation in step with the code: flags docs that still mention removed identifiers, broken links and missing paths on each edit, then reviews the docs affected by every turn that changes code or docs.",
+  "description": "Keeps documentation in step with the code and authors README.md files from a tunable standard: flags docs that still mention removed identifiers, broken links and missing paths on each edit, reviews changed docs, and guides README creation.",
   "author": {
     "name": "Muja Kayadan"
   },
@@ -10,6 +10,7 @@
   "keywords": [
     "documentation",
     "docs",
+    "readme",
     "stale-docs",
     "code-review"
   ],

@@ -64,7 +64,7 @@ ops doctor --json
 
 Each row has a `status` (`OK`, `WARN`, `FAIL`) and, unless it is OK, a `fix`. Apply the fixes and run it again until no `FAIL` is left. Most fixes are commands you run. Sign-ins are the exception:
 
-- **Sign-ins are the user's job.** They open a browser, show a device code or ask for a pasted token. Give the user the `fix` command and ask them to run it in Cursor's terminal (`` Ctrl+` ``). Never ask for a token in chat or handle one yourself; the prompt guard blocks credentials in chat anyway.
+- **Sign-ins are the user's job.** They open a browser, show a device code or ask for a pasted token. Give the user the `fix` command and ask them to run it in Cursor's terminal (`` Ctrl+` ``). Never ask for a token in chat or handle one yourself. Exception: Microsoft Graph may use browser login with cursor-ide-browser for Entra consent only (`msgraph-setup`); MFA and passwords stay with the user.
 - Provider sign-ins the user doesn't need can stay failing; say so instead of pushing.
 - Microsoft 365 needs an Entra app first; follow the `msgraph-setup` skill.
 

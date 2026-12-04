@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PLUGINS_DIR, pluginVersionFile, REPO_ROOT, type ReleaseConfig } from "./lib.ts";
+import { PLUGINS_DIR, REPO_ROOT } from "./lib.ts";
 
 const [id, bin, displayName = id] = process.argv.slice(2);
 if (!id || !/^[a-z][a-z0-9]{1,30}$/.test(id) || !bin) {
@@ -130,11 +130,6 @@ const market = JSON.parse(readFileSync(marketPath, "utf8")) as {
 };
 market.plugins.push({ name, source: `./plugins/${name}` });
 writeFileSync(marketPath, `${JSON.stringify(market, null, 2)}\n`);
-
-const releasePath = join(REPO_ROOT, "release-please-config.json");
-const release = JSON.parse(readFileSync(releasePath, "utf8")) as ReleaseConfig;
-release.packages["."]["extra-files"].push(pluginVersionFile(name));
-writeFileSync(releasePath, `${JSON.stringify(release, null, 2)}\n`);
 
 console.log(
   `Created plugins/${name}. Next: edit provider.ts (tools, setup recipes with pnpm/winget/brew, onboarding sign-in), add it to the providers list in test/providers.test.ts, add skills/, then run \`pnpm run sync && pnpm run ci\` (sync also writes mcp.json).`,

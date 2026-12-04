@@ -122,14 +122,11 @@ describe("github gitops merge rules", () => {
     assert.equal(mergeMethodFor("dev", "muja/feat/login", "auto"), "squash");
     assert.equal(mergeMethodFor("dev", "muja/feat/login", "merge"), "merge");
     assert.equal(mergeMethodFor("main", "dev", "auto"), "merge");
-    assert.equal(mergeMethodFor("dev", "main", "auto"), "merge");
     assert.equal(mergeMethodFor("main", "dependabot/npm_and_yarn/x-1.2.3", "auto"), "merge");
-    assert.equal(mergeMethodFor("main", "release-please--branches--main", "auto"), "merge");
   });
   it("refuses feature branches into main and squashed promotions", () => {
     assert.throws(() => mergeMethodFor("main", "muja/feat/login", "auto"), /must target dev/);
     assert.throws(() => mergeMethodFor("main", "dev", "squash"), /merge commit/);
-    assert.throws(() => mergeMethodFor("dev", "main", "squash"), /merge commit/);
   });
   it("requires every check to pass", () => {
     assertChecksGreen([
@@ -343,12 +340,24 @@ describe("msgraph requests", () => {
         cli: async (args: string[]) =>
           args[0] === "status" ? status : { displayName: "Ana", mail: "ana@outlook.com" },
       }) as unknown as ToolContext;
-    const personal = { connectionName: "personal", connectedAs: "", appTenant: "consumers" };
+    const personal = { connectionName: "personal", connectedAs: "", appTenant: "common" };
     assert.deepEqual(((await whoami.run({}, ctx(personal))) as { user: unknown }).user, {
       displayName: "Ana",
       mail: "ana@outlook.com",
     });
-    await assert.rejects(async () => whoami.run({}, ctx("Logged out")), /not logged in/);
+    await assert.rejects(
+      async () => whoami.run({}, ctx("Logged out")),
+      /not logged in|msgraph-setup|login-browser/,
+    );
+  });
+  it("aborts hanging m365 device-code prompts", () => {
+    assert.ok(msgraph.cliAbortPatterns?.length);
+    const sample =
+      "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCDEFGH to authenticate.";
+    assert.ok(msgraph.cliAbortPatterns?.some((p) => p.re.test(sample)));
+    assert.ok(
+      !msgraph.cliAbortPatterns?.some((p) => p.re.test("see https://www.microsoft.com/link")),
+    );
   });
   it("flattens Teams HTML to text", () => {
     assert.equal(

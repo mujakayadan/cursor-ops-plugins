@@ -93,9 +93,11 @@ export function makeContext(
     const result = await runCommand(provider.bin, [...creds.args, ...base, ...args], {
       env: { ...(provider.baseEnv ?? {}), ...creds.env },
       timeoutMs,
-      input,
-      cwd,
+      ...(input !== undefined ? { input } : {}),
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(provider.cliAbortPatterns ? { abortPatterns: provider.cliAbortPatterns } : {}),
     });
+    if (result.abortMessage) throw new ToolError(result.abortMessage);
     if (result.timedOut) throw new ToolError(`${provider.bin} timed out after ${timeoutMs}ms`);
     if (result.code === null || !okCodes.includes(result.code)) {
       const detail = redact((result.stderr || result.stdout || "").trim()).slice(0, 2000);
