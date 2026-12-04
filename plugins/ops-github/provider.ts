@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { resolveBinary } from "./lib/core/cli.ts";
+import { redact } from "./lib/core/redact.ts";
 import {
   bool,
   dict,
@@ -355,6 +360,130 @@ const PR_FIELDS =
   "number,title,author,state,isDraft,headRefName,baseRefName,reviewDecision,updatedAt,url";
 const RUN_FIELDS =
   "databaseId,displayTitle,workflowName,status,conclusion,headBranch,event,createdAt,url";
+
+const GITHUB_HTTPS_REMOTE =
+  /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i;
+const GITHUB_SSH_REMOTE =
+  /^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i;
+const GIT_REPO_ENV_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+] as const;
+
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+  for (const key of GIT_REPO_ENV_VARS) delete env[key];
+  return env;
+}
+
+/** Extracts `owner/repo` from a GitHub HTTPS or SSH remote URL, or undefined if unrelated. */
+export function parseGitHubRemote(url: string): string | undefined {
+  const trimmed = url.trim();
+  return trimmed.match(GITHUB_HTTPS_REMOTE)?.[1] ?? trimmed.match(GITHUB_SSH_REMOTE)?.[1];
+}
+
+function normalizedRealPath(path: string): string {
+  const real = realpathSync(path);
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+function execGit(
+  args: string[],
+  cwd: string,
+  timeout = 60000,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const { command, prefixArgs } = resolveBinary("git");
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      command,
+      [...prefixArgs, ...args],
+      { cwd, env: cleanGitEnv(), timeout, windowsHide: true, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        if (err && typeof (err as { code?: unknown }).code !== "number") {
+          reject(err);
+          return;
+        }
+        resolvePromise({ ok: !err, stdout: stdout ?? "", stderr: stderr ?? "" });
+      },
+    );
+  });
+}
+
+async function runGit(args: string[], cwd: string, timeout = 60000): Promise<string> {
+  const res = await execGit(args, cwd, timeout);
+  if (!res.ok) {
+    const detail = redact((res.stderr || res.stdout || "").trim()).slice(0, 1000);
+    throw new ToolError(`git ${args.join(" ")} failed: ${detail}`);
+  }
+  return res.stdout.trim();
+}
+
+async function validateSourceRepo(source: string): Promise<void> {
+  if (!isAbsolute(source)) {
+    throw new ToolError(`\`source\` must be an absolute path (got "${source}").`);
+  }
+  let isDir = false;
+  try {
+    isDir = statSync(source).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) {
+    throw new ToolError(`Source directory "${source}" does not exist.`);
+  }
+  if (!existsSync(join(source, ".git"))) {
+    throw new ToolError(`Source "${source}" must be the root directory of a local git repository.`);
+  }
+  const topLevel = await runGit(["rev-parse", "--show-toplevel"], source).catch(() => null);
+  if (!topLevel || normalizedRealPath(topLevel) !== normalizedRealPath(source)) {
+    throw new ToolError(`Source "${source}" must be the root directory of a local git repository.`);
+  }
+  const hasMain = await execGit(["rev-parse", "--verify", "refs/heads/main"], source, 30000);
+  if (!hasMain.ok) {
+    throw new ToolError(
+      `Local repository "${source}" has no \`main\` branch yet. Commit the initial state on \`main\` first.`,
+    );
+  }
+}
+
+async function ensureMatchingOrigin(repoSlug: string, source: string): Promise<void> {
+  const remoteRes = await execGit(["remote", "get-url", "origin"], source, 30000);
+  if (!remoteRes.ok) {
+    await runGit(["remote", "add", "origin", `https://github.com/${repoSlug}.git`], source);
+    return;
+  }
+  const remoteUrl = remoteRes.stdout.trim();
+  const parsed = parseGitHubRemote(remoteUrl);
+  if (!parsed || parsed.toLowerCase() !== repoSlug.toLowerCase()) {
+    throw new ToolError(
+      `Remote "origin" in "${source}" points to "${redact(remoteUrl)}" instead of "${repoSlug}".`,
+    );
+  }
+}
+
+/**
+ * Validates `source` is a local git repo root with `refs/heads/main` and configures `origin` to
+ * match `repoSlug` when absent. Kept separate from pushing so callers fail before network I/O.
+ */
+export async function prepareSeedSource(repoSlug: string, source: string): Promise<void> {
+  await validateSourceRepo(source);
+  await ensureMatchingOrigin(repoSlug, source);
+}
+
+/** Validates `source` is a local git repo root with `main` matching `repoSlug`, then pushes initial `main`. */
+export async function seedEmptyMain(repoSlug: string, source: string): Promise<void> {
+  await prepareSeedSource(repoSlug, source);
+  await runGit(["push", "-u", "origin", "refs/heads/main:refs/heads/main"], source, 120000);
+}
 
 const tools = [
   tool({
@@ -890,10 +1019,14 @@ const tools = [
     title: "Bootstrap GitOps repository",
     tier: "write",
     description:
-      "Apply the GitOps standard to a repository whose main exists: create dev (and optional qa/staging) from main, set merge settings, labels, branch rulesets where the plan allows, and optionally link a project.",
+      "Apply the GitOps standard to a repository: push initial main from `source` when the remote repository is empty, create dev (and optional qa/staging) from main, set merge settings, labels, branch rulesets where the plan allows, and optionally link a project.",
     input: obj(
       {
         repo,
+        source: str(
+          "Absolute path of a local git repository whose main branch should be pushed when the remote repository is empty.",
+          { minLength: 1, maxLength: 1024 },
+        ),
         environments: list(
           oneOf([...OPTIONAL_ENVS], "Extra environment branch."),
           "Extra environment branches besides main and dev. Only when the user asks.",
@@ -910,19 +1043,10 @@ const tools = [
     ),
     scope: ownerScope,
     summarize: (a) =>
-      `${a.repo}: branches main, dev${(a.environments ?? []).map((e) => `, ${e}`).join("")}; settings, labels, rulesets${a.project ? `, project ${a.project}` : ""}`,
+      `${a.repo}: ${a.source ? `seed main from ${a.source}; ` : ""}branches main, dev${(a.environments ?? []).map((e) => `, ${e}`).join("")}; settings, labels, rulesets${a.project ? `, project ${a.project}` : ""}`,
     run: async (a, { cli }) => {
       const info = await cli<{ default_branch: string; visibility: string }>(
         ["api", `repos/${a.repo}`],
-        { parse: "json" },
-      );
-      if (info.default_branch !== "main") {
-        throw new ToolError(
-          `The default branch is "${info.default_branch}". Push main and make it the default first.`,
-        );
-      }
-      const main = await cli<{ object: { sha: string } }>(
-        ["api", `repos/${a.repo}/git/ref/heads/main`],
         { parse: "json" },
       );
       const existing = new Set(
@@ -934,8 +1058,32 @@ const tools = [
           .split(/\r?\n/)
           .filter(Boolean),
       );
+      let seededMain = false;
+      if (existing.size === 0) {
+        if (!a.source) {
+          throw new ToolError(
+            `Repository "${a.repo}" has no branches yet. Pass \`source\` (absolute path to the local git repo with an initial commit on \`main\`) to push \`main\` first, or use \`github_repo_create\` with \`source\` for new repositories.`,
+          );
+        }
+        await seedEmptyMain(a.repo, a.source);
+        seededMain = true;
+        existing.add("main");
+        if (info.default_branch !== "main") {
+          await cli(["api", "-X", "PATCH", `repos/${a.repo}`, "-f", "default_branch=main"], {
+            parse: "text",
+          });
+        }
+      } else if (info.default_branch !== "main") {
+        throw new ToolError(
+          `The default branch is "${info.default_branch}". Push main and make it the default first.`,
+        );
+      }
+      const main = await cli<{ object: { sha: string } }>(
+        ["api", `repos/${a.repo}/git/ref/heads/main`],
+        { parse: "json" },
+      );
       const envs = ["main", "dev", ...new Set(a.environments ?? [])];
-      const created: string[] = [];
+      const created: string[] = seededMain ? ["main"] : [];
       for (const b of envs) {
         if (existing.has(b)) continue;
         await cli(

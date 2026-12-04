@@ -15,7 +15,7 @@ description: Apply and follow the team's GitOps flow on GitHub - main is product
 
 ## New repository
 1. Ask the user for the visibility (`public` or `private`); there is no default. The same applies to the license (see `scaffold-project`).
-2. `github_repo_create` with `visibility`, and `source` set to the local repo whose initial commit is on `main`. This pushes `main`.
+2. `github_repo_create` with `visibility`, and `source` set to the local repo whose initial commit is on `main`. This pushes `main`. If the repository already exists on GitHub as an empty repo (no branches yet), skip `github_repo_create` and pass `source` to `github_repo_bootstrap` instead so it pushes initial `main` safely without running a raw `git push origin main`.
 3. `github_repo_bootstrap` with `environments` (only if asked), `requiredChecks` (the CI job names, e.g. `verify`, plus `api-compat` when the repo has `openapi.json`) and `project` (if the user has a board). It creates `dev` from `main`, sets merge settings (squash and merge commits on, rebase off, delete merged branches), adds labels, and applies rulesets where the plan allows (public repos on Free).
 
 Changing an existing repo to public is `github_repo_set_visibility` (privileged, typed confirmation). First scan the full history for secrets (e.g. `gitleaks git` or `trufflehog git file://.`) and show the result to the user.

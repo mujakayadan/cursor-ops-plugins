@@ -9,5 +9,6 @@
   { "name": "repo create requires visibility", "tool": "github_repo_create", "server": "write", "arguments": { "name": "app" }, "expectError": "visibility" },
   { "name": "repo create rejects unknown visibility", "tool": "github_repo_create", "server": "write", "arguments": { "name": "app", "visibility": "internal" }, "expectError": "Invalid arguments" },
   { "name": "merge has no rebase method", "tool": "github_pr_merge", "server": "write", "arguments": { "repo": "acme/app", "number": 1, "method": "rebase" }, "expectError": "Invalid arguments" },
-  { "name": "bootstrap accepts only qa and staging as extra envs", "tool": "github_repo_bootstrap", "server": "write", "arguments": { "repo": "acme/app", "environments": ["prod"] }, "expectError": "Invalid arguments" }
+  { "name": "bootstrap accepts only qa and staging as extra envs", "tool": "github_repo_bootstrap", "server": "write", "arguments": { "repo": "acme/app", "environments": ["prod"] }, "expectError": "Invalid arguments" },
+  { "name": "bootstrap rejects empty source", "tool": "github_repo_bootstrap", "server": "write", "arguments": { "repo": "acme/app", "source": "" }, "expectError": "Invalid arguments" }
 ]
