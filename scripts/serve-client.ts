@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, statSync, truncateSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  statSync,
+  truncateSync,
+} from "node:fs";
 import { join } from "node:path";
 import { resolveBinary } from "../packages/core/cli.ts";
 import { opsHome } from "../packages/core/config.ts";
@@ -78,11 +86,13 @@ export async function stopServer(
 
   const token = serveToken();
   if (token) {
-    await fetch(`${SERVE_ORIGIN}/shutdown`, {
+    const res = await fetch(`${SERVE_ORIGIN}/shutdown`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(1000),
     }).catch(() => undefined);
+    // An explicit auth rejection means a live server rejected our token; never kill it with SIGTERM.
+    if (res && (res.status === 401 || res.status === 403)) return false;
     if (await waitForDown(timeoutMs)) return true;
   }
 
@@ -105,7 +115,12 @@ export async function ensureServer(timeoutMs = 6000): Promise<ServeHealth | unde
   let bin: ReturnType<typeof resolveBinary>;
   try {
     bin = resolveBinary("litemcp");
-  } catch {
+  } catch (err) {
+    mkdirSync(opsHome(), { recursive: true });
+    appendFileSync(
+      serveLogPath(),
+      `[ops-serve] ${new Date().toISOString()} ${err instanceof Error ? err.message : String(err)}\n`,
+    );
     return undefined;
   }
 
