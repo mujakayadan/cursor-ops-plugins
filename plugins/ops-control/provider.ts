@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditDir } from "./lib/core/audit.ts";
@@ -13,19 +14,46 @@ import {
   saveProfile,
 } from "./lib/core/profile.ts";
 import { bool, int, list, obj, oneOf, str, ToolError, tool } from "./lib/core/schema-helpers.ts";
-import {
-  ALWAYS_ON,
-  gitHead,
-  loaderCommand,
-  SERVE_ORIGIN,
-  serveHealth,
-  suitePlugins,
-  userHooksPath,
-} from "./lib/core/suite.ts";
+import { ALWAYS_ON, gitHead, SERVE_ORIGIN, serveHealth, suitePlugins } from "./lib/core/suite.ts";
 import type { Config, Provider, ReviewLensId } from "./lib/core/types.ts";
 
 const PLUGINS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(PLUGINS_DIR, "..");
+const pluginsDir = () => process.env.OPS_PLUGINS_DIR || PLUGINS_DIR;
+
+function detectHostHarness(env: NodeJS.ProcessEnv = process.env): string | null {
+  const explicit = env.LITEMCP_HARNESS?.trim();
+  if (explicit) return explicit;
+  if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CLI) return "antigravity";
+  if (env.CLAUDECODE || env.CLAUDE_CODE || env.CLAUDE_PLUGIN_ROOT) return "claude-code";
+  if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT) return "cursor";
+  if (env.GEMINI_CLI) return "gemini-cli";
+  if (env.CODEX_HOME || env.CODEX_SANDBOX) return "codex";
+  if (env.OPENCODE) return "opencode";
+  if (env.GITHUB_COPILOT) return "copilot";
+  return null;
+}
+
+function compiledBundles(home = homedir()): { target: string; dir: string }[] {
+  const candidates: [string, string][] = [
+    ["cursor", join(home, ".cursor", "plugins", "local")],
+    ["antigravity", join(home, ".gemini", "config", "plugins")],
+    ["claude-code", join(home, ".claude", "plugins", "tickit")],
+    ["gemini-cli", join(home, ".gemini", "extensions", "tickit")],
+    ["codex", join(home, ".codex", "tickit")],
+    ["opencode", join(home, ".config", "opencode", "tickit")],
+    ["copilot", join(home, ".github", "tickit")],
+  ];
+  return candidates
+    .filter(
+      ([, dir]) =>
+        existsSync(join(dir, "ops-control")) ||
+        existsSync(join(dir, ".litemcp-hooks.json")) ||
+        existsSync(join(dir, "plugins.json")) ||
+        existsSync(join(dir, "AGENTS.md")),
+    )
+    .map(([target, dir]) => ({ target, dir }));
+}
 const LENS_IDS = [
   "security",
   "performance",
@@ -93,47 +121,30 @@ const tools = [
     title: "Suite status",
     tier: "read",
     description:
-      "Report the ops plugin suite: checkout and branch, whether the workspaceOpen loader is registered, whether the shared read server is up, every plugin with its version and enabled state, review settings, and which providers have privileged tools enabled. Plugin changes take effect after a window reload.",
+      "Report the tickit plugin suite: checkout and branch, host harness and compiled bundles, whether the shared read hub is up, every plugin with its version and enabled state, review settings, and which providers have privileged tools enabled.",
     run: async (_a, { cfg }) => {
-      const plugins = suitePlugins(PLUGINS_DIR, cfg.suite.disabledPlugins);
+      const plugins = suitePlugins(pluginsDir(), cfg.suite.disabledPlugins);
       const suite = { root: REPO_ROOT, ...gitHead(REPO_ROOT) };
       const health = await serveHealth();
-      let loader: string | null = null;
-      let loaderError: string | undefined;
-      try {
-        loader = loaderCommand() ?? null;
-      } catch (err) {
-        loaderError = (err as Error).message;
-      }
       return {
         suite,
+        harness: {
+          active: detectHostHarness(),
+          compiled: compiledBundles(),
+        },
         readServer: health
           ? {
               url: SERVE_ORIGIN,
               running: true,
               pid: health.pid,
-              current: health.head === suite.head,
-              providers: health.providers,
-              ...(health.head === suite.head
-                ? {}
-                : {
-                    fix: "Run `ops status` or `ops serve --restart` to load this checkout's HEAD.",
-                  }),
+              port: health.port,
+              servers: health.servers,
             }
           : {
               url: SERVE_ORIGIN,
               running: false,
-              fix: "Run `ops status` or `ops serve --background`, or open a workspace.",
+              fix: "Run `ops serve --background` or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`.",
             },
-        loader: {
-          hooksFile: userHooksPath(),
-          registered: loader !== null,
-          command: loader,
-          ...(loaderError ? { error: loaderError } : {}),
-          ...(loader === null
-            ? { fix: "Run `node scripts/ops.ts install` in the suite checkout." }
-            : {}),
-        },
         config: { path: configPath(), exists: existsSync(configPath()) },
         plugins: plugins.map(({ name, version, enabled, provider }) => ({
           name,
@@ -310,7 +321,7 @@ const tools = [
     name: "control_plugin_set",
     title: "Enable or disable a plugin",
     tier: "write",
-    description: `Choose whether a suite plugin loads in every workspace. ${ALWAYS_ON.join(" and ")} always load. Takes effect after Developer: Reload Window.`,
+    description: `Choose whether a suite plugin is enabled in config. ${ALWAYS_ON.join(" and ")} always stay enabled. Recompile your harness bundle (\`litemcp compile\`) or reload your session to apply.`,
     input: obj(
       {
         plugin: str("Plugin directory name, e.g. ops-latex.", { pattern: "^ops-[a-z0-9-]{1,40}$" }),
@@ -323,7 +334,7 @@ const tools = [
       if (ALWAYS_ON.includes(a.plugin)) {
         throw new ToolError(`${a.plugin} always loads and cannot be disabled.`);
       }
-      if (!suitePlugins(PLUGINS_DIR, []).some((p) => p.name === a.plugin)) {
+      if (!suitePlugins(pluginsDir(), []).some((p) => p.name === a.plugin)) {
         throw new ToolError(`No suite plugin named ${a.plugin}.`);
       }
       const disabled = new Set(cfg.suite.disabledPlugins);
@@ -334,7 +345,7 @@ const tools = [
       });
       return {
         disabledPlugins: next.suite.disabledPlugins,
-        next: "Reload the window (Developer: Reload Window) to apply.",
+        next: "Recompile your harness bundle (`litemcp compile`) or reload your session to apply.",
       };
     },
   }),
@@ -346,7 +357,7 @@ const provider: Provider = {
   version: "0.1.0",
   bin: "node",
   instructions: {
-    read: "Inspect the ops plugin suite: install and plugin status, the audit log, review activity and the user profile.",
+    read: "Inspect the tickit plugin suite: host harness and compiled bundles, shared read hub status, plugin versions and enabled state, the audit log, review activity, and the user profile.",
     write:
       "Change review settings, which suite plugins load and the user profile; every call requires approval. Guardrails, privileged tools, credentials and third-party MCP policy stay with the user and are not editable here.",
   },

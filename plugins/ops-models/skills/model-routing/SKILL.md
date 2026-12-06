@@ -11,7 +11,10 @@ The chat model is the picker. This skill cannot switch it. A subagent model is c
 
 ## 1. Read the account
 
-Call `models_account` once per conversation before the first substantial task. It runs `agent about` and `agent models`. When the CLI is missing, the plan is unknown: stay on included models at medium effort, and give the user the install URL from the tool result. Do not pipe the install script, and do not read Cursor's local auth database.
+Call `models_account` once per conversation before the first substantial task. It runs `agent about` and `agent models` when the Cursor CLI (`agent`) is installed.
+
+- **Outside Cursor (Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, Copilot) or when `cli` is `null`:** `models_account` returns `plan: "unknown"`, `ready: true`, and a `note` without failing. Do not treat this as a missing dependency or ask non-Cursor users to install the Cursor CLI; use your active harness's native model and effort controls, or let `models_route` return safe medium-effort defaults.
+- **In Cursor when `agent` is missing:** stay on included models at medium effort, and share the `install` guidance from the tool result only if the user is using Cursor. Do not pipe the install script, and do not read Cursor's local auth database.
 
 ## 2. Route each task
 
