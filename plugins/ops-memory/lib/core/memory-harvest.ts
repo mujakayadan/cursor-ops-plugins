@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { loadConfig, memoryHarvestDir } from "./config.ts";
-import type { HookHandler } from "./hook-runtime.ts";
+import { type HookHandler, hashPrompt, isMidTurnPrompt } from "./hook-runtime.ts";
 import type {
   CanonicalHookEvent,
   CanonicalHookInput,
@@ -31,6 +31,7 @@ interface PromptEvent {
   at: number;
   /** True when the prompt is an ops-review or ops-memory follow-up, not a user turn. */
   system: boolean;
+  promptHash?: string;
 }
 interface RequestEvent {
   t: "request";
@@ -39,7 +40,11 @@ interface RequestEvent {
   loop: number;
   message: string;
 }
-type HarvestEvent = PromptEvent | RequestEvent;
+interface DoneEvent {
+  t: "done";
+  at: number;
+}
+type HarvestEvent = PromptEvent | RequestEvent | DoneEvent;
 
 const isRequest = (e: HarvestEvent): e is RequestEvent => e.t === "request";
 
@@ -100,13 +105,22 @@ export function buildHarvestMessage(): string {
   ].join("\n");
 }
 
+function markTurnDone(conversation: string, events: readonly HarvestEvent[]): void {
+  if (events.length === 0 || events.at(-1)?.t === "done") return;
+  append(conversation, { t: "done", at: Date.now() });
+}
+
 export function recordHarvestPrompt(payload: CanonicalHookInput, cfg: Config = loadConfig()): void {
   if (!payload.conversationId || !harvestEnabled(cfg)) return;
   pruneOldLogs(Date.now());
+  const system = isSystemPrompt(payload.prompt);
+  const events = readEvents(payload.conversationId);
+  if (isMidTurnPrompt(events, payload, system)) return;
   append(payload.conversationId, {
     t: "prompt",
     at: Date.now(),
-    system: isSystemPrompt(payload.prompt),
+    system,
+    promptHash: hashPrompt(payload.prompt),
   });
 }
 
@@ -116,10 +130,10 @@ export function requestHarvest(
 ): CanonicalHookResult {
   if (
     !payload.conversationId ||
+    !harvestEnabled(cfg) ||
     (payload.status !== undefined && payload.status !== "completed") ||
     payload.error ||
-    payload.continuationActive ||
-    !harvestEnabled(cfg)
+    payload.continuationActive
   ) {
     return {};
   }
@@ -129,9 +143,15 @@ export function requestHarvest(
   const userStart = events.findLastIndex((e) => e.t === "prompt" && !e.system);
   if (userStart < 0) return {};
 
+  const lastDone = events.findLastIndex((e) => e.t === "done");
+  if (lastDone > userStart) return {};
+
   const turnEvents = events.slice(userStart + 1);
   const lastPrompt = events.findLast((e) => e.t === "prompt");
-  if (lastPrompt?.system) return {};
+  if (lastPrompt?.system) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const promptSeq = turnEvents.filter((e) => e.t === "prompt").length;
   const lastRequestIdx = turnEvents.findLastIndex(isRequest);
@@ -147,7 +167,10 @@ export function requestHarvest(
   }
 
   const rounds = new Set(turnEvents.filter(isRequest).map((e) => `${e.promptSeq}:${e.loop}`)).size;
-  if (rounds >= cfg.memory.harvest.maxRounds) return {};
+  if (rounds >= cfg.memory.harvest.maxRounds) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const message = buildHarvestMessage();
   append(payload.conversationId, { t: "request", at: Date.now(), promptSeq, loop, message });

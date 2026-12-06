@@ -97,6 +97,48 @@ describe("memory harvest", () => {
     recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
     assert.deepEqual(stop(), {});
   });
+
+  it("ignores repeated Antigravity PreInvocation prompts mid-turn and allows a fresh identical turn after stop completes", () => {
+    recordHarvestPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "ran both", loopCount: 0 }),
+      cfg,
+    );
+    // Tool step within the same turn repeats lastUserInput at loopCount 0.
+    recordHarvestPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "ran both", loopCount: 0 }),
+      cfg,
+    );
+    const first = requestHarvest(
+      turn({ harness: "antigravity", status: "completed", loopCount: 0 }),
+      cfg,
+    );
+    assert.ok(first.followupMessage?.startsWith(MEMORY_MARKER));
+
+    // Stop continuation repeats lastUserInput at loopCount 1.
+    recordHarvestPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "ran both", loopCount: 1 }),
+      cfg,
+    );
+    assert.deepEqual(
+      requestHarvest(turn({ harness: "antigravity", status: "completed", loopCount: 1 }), cfg),
+      {},
+    );
+    // Repeated stop after completion stays silent.
+    assert.deepEqual(
+      requestHarvest(turn({ harness: "antigravity", status: "completed", loopCount: 2 }), cfg),
+      {},
+    );
+
+    // Next user turn with even the identical text triggers a fresh harvest.
+    recordHarvestPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "ran both", loopCount: 0 }),
+      cfg,
+    );
+    assert.ok(
+      requestHarvest(turn({ harness: "antigravity", status: "completed", loopCount: 0 }), cfg)
+        .followupMessage,
+    );
+  });
 });
 
 describe("user memory digest", () => {

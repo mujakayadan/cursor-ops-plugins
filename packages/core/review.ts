@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { loadConfig, reviewDir } from "./config.ts";
-import type { HookHandler } from "./hook-runtime.ts";
+import { type HookHandler, hashPrompt, isMidTurnPrompt } from "./hook-runtime.ts";
 import { referenceHints, removedIdentifiers, staleMentions } from "./review-docs.ts";
 import { DOC, HISTORY_FILE, lineOf, type ReviewHint, scanEdit } from "./review-scan.ts";
 import type {
@@ -146,7 +146,11 @@ interface RequestEvent {
   loop: number;
   message: string;
 }
-type ReviewEvent = { t: "prompt"; at: number; review: boolean } | EditEvent | RequestEvent;
+type ReviewEvent =
+  | { t: "prompt"; at: number; review: boolean; promptHash?: string }
+  | EditEvent
+  | RequestEvent
+  | { t: "done"; at: number };
 
 const isEdit = (e: ReviewEvent): e is EditEvent => e.t === "edit";
 const isRequest = (e: ReviewEvent): e is RequestEvent => e.t === "request";
@@ -225,14 +229,23 @@ function changedLines(edits: CanonicalHookInput["edits"] = []): number {
   }, 0);
 }
 
+function markTurnDone(conversation: string, events: readonly ReviewEvent[]): void {
+  if (events.length === 0 || events.at(-1)?.t === "done") return;
+  append(conversation, { t: "done", at: Date.now() });
+}
+
 export function recordPrompt(payload: CanonicalHookInput, lens: ReviewLensId, cfg: Config): void {
   if (!payload.conversationId || !reviewEnabled(lens, cfg)) return;
   const now = Date.now();
   pruneOldLogs(now);
+  const review = (payload.prompt ?? "").trimStart().startsWith(REVIEW_MARKER);
+  const events = readEvents(payload.conversationId);
+  if (isMidTurnPrompt(events, payload, review)) return;
   append(payload.conversationId, {
     t: "prompt",
     at: now,
-    review: (payload.prompt ?? "").trimStart().startsWith(REVIEW_MARKER),
+    review,
+    promptHash: hashPrompt(payload.prompt),
   });
 }
 
@@ -337,8 +350,13 @@ export function requestReview(payload: CanonicalHookInput, cfg: Config): Canonic
   const events = readEvents(payload.conversationId);
   const loop = payload.loopCount ?? 0;
 
+  const lastDone = events.findLastIndex((e) => e.t === "done");
   const userStart = events.findLastIndex((e) => e.t === "prompt" && !e.review);
-  const turnEvents = events.slice(userStart + 1);
+  if (lastDone > userStart && !events.slice(lastDone + 1).some(isEdit)) {
+    return {};
+  }
+  const turnStart = Math.max(userStart, lastDone);
+  const turnEvents = events.slice(turnStart + 1);
   const promptSeq = turnEvents.filter((e) => e.t === "prompt").length;
 
   // Every installed review plugin answers this stop with the same message, so parallel or
@@ -356,14 +374,23 @@ export function requestReview(payload: CanonicalHookInput, cfg: Config): Canonic
   }
 
   const rounds = new Set(turnEvents.filter(isRequest).map((e) => `${e.promptSeq}:${e.loop}`)).size;
-  if (rounds >= cfg.review.maxRounds) return {};
+  if (rounds >= cfg.review.maxRounds) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const lastRequest = events.findLastIndex(isRequest);
-  const changes = collect(events.slice(Math.max(userStart, lastRequest) + 1).filter(isEdit), cfg);
-  if (!changes.length) return {};
+  const changes = collect(events.slice(Math.max(turnStart, lastRequest) + 1).filter(isEdit), cfg);
+  if (!changes.length) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
   const lines = Math.max(...changes.map((c) => c.lines));
   const hinted = changes.some((c) => c.hints.length > 0);
-  if (lines < cfg.review.minChangedLines && !hinted) return {};
+  if (lines < cfg.review.minChangedLines && !hinted) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const message = buildReviewMessage(changes, cfg);
   append(payload.conversationId, { t: "request", at: Date.now(), promptSeq, loop, message });
