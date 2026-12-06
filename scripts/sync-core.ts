@@ -33,6 +33,7 @@ const REVIEW_ONLY = new Set(["review.ts", "review-scan.ts", "review-docs.ts"]);
 const MEMORY_ONLY = new Set(["memory-harvest.ts", "memory-digest.ts"]);
 const CONTROL_ONLY = new Set(["suite.ts"]);
 const PROFILE_PLUGINS = new Set(["ops-core", "ops-control"]);
+const ENRICH_PLUGINS = new Set(["ops-fs"]);
 const check = process.argv.includes("--check");
 const sources = readdirSync(CORE_DIR).filter((f) => f.endsWith(".ts"));
 const header = (file: string) =>
@@ -49,7 +50,8 @@ for (const plugin of listPlugins()) {
       (isReviewer || !REVIEW_ONLY.has(f)) &&
       (plugin === "ops-memory" || !MEMORY_ONLY.has(f)) &&
       (plugin === "ops-control" || !CONTROL_ONLY.has(f)) &&
-      (PROFILE_PLUGINS.has(plugin) || f !== "profile.ts"),
+      (PROFILE_PLUGINS.has(plugin) || f !== "profile.ts") &&
+      (ENRICH_PLUGINS.has(plugin) || f !== "enrich.ts"),
   );
   if (!check) mkdirSync(dest, { recursive: true });
 

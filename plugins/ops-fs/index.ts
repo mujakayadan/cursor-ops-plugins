@@ -11,6 +11,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { opsHome } from "./lib/core/config.ts";
+import { type EnrichBatchOptions, type EnrichItem, enrichBatch } from "./lib/core/enrich.ts";
 import { findSecrets } from "./lib/core/redact.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
 
@@ -54,6 +55,14 @@ export interface EnrichResult {
   cached: boolean;
   summary: string | null;
   meta: Record<string, unknown> | null;
+}
+
+export interface EnrichOptions {
+  force?: boolean;
+  summary?: string;
+  tags?: string[];
+  semantic?: boolean;
+  enrichOpts?: EnrichBatchOptions;
 }
 
 export interface FsStatus {
@@ -715,11 +724,95 @@ function parseReadme(raw: string): { title?: string; excerpt?: string } {
   return out;
 }
 
-export function enrichDirectory(
+const FS_ENRICH_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    summary: { type: "string" },
+    tags: { type: "array", items: { type: "string" } },
+  },
+  required: ["summary", "tags"],
+  additionalProperties: false,
+};
+
+function sanitizeTags(rawTags: string[] | undefined): string[] {
+  if (!rawTags || rawTags.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawTags) {
+    const safe = sanitizeText(raw);
+    if (!safe) continue;
+    const tag = safe.slice(0, 60);
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+function appendTagsToSummary(summary: string | null, tags: string[]): string | null {
+  if (tags.length === 0) return summary;
+  const tagSuffix = `[tags: ${tags.join(", ")}]`;
+  if (!summary) return tagSuffix.slice(0, 500);
+  if (summary.includes("[tags:")) return summary.slice(0, 500);
+  return `${summary} ${tagSuffix}`.slice(0, 500);
+}
+
+interface PreparedDir {
+  dirPath: string;
+  existing: FsNode | undefined;
+  statMtimeMs: number;
+  entryNames: string[];
+  meta: Record<string, unknown>;
+  summaryParts: string[];
+  cachedResult?: EnrichResult;
+  semanticItem?: EnrichItem;
+}
+
+function buildSemanticItem(
+  dirPath: string,
+  existing: FsNode | undefined,
+  entryNames: string[],
+  meta: Record<string, unknown>,
+  readmeFile: string | undefined,
+): EnrichItem {
+  const safeChildren = entryNames
+    .filter((n) => !isSecretFile(n) && !isDefaultSkip(join(dirPath, n), n))
+    .slice(0, 40);
+
+  const lines: string[] = [`folder: ${nameOf(dirPath)}`];
+  if (existing?.label) lines.push(`label: ${existing.label}`);
+  if (safeChildren.length > 0) lines.push(`entries: ${safeChildren.join(", ")}`);
+  if (meta.packageJson) lines.push(`package.json: ${JSON.stringify(meta.packageJson)}`);
+  if (meta.pyproject) lines.push(`pyproject.toml: ${JSON.stringify(meta.pyproject)}`);
+  if (meta.readme) lines.push(`readme: ${JSON.stringify(meta.readme)}`);
+
+  const noteCandidates = safeChildren
+    .filter((n) => n !== readmeFile && /\.(?:md|txt|rst)$/i.test(n) && !isSecretFile(n))
+    .slice(0, 2);
+
+  for (const noteFile of noteCandidates) {
+    const raw = safeReadText(join(dirPath, noteFile), 1024);
+    if (!raw) continue;
+    const safe = sanitizeText(raw.slice(0, 400));
+    if (safe) lines.push(`excerpt(${noteFile}): ${safe}`);
+  }
+
+  const rawContent = lines.join("\n").slice(0, 3000);
+  const safeContent = sanitizeText(rawContent) ?? `folder: ${nameOf(dirPath)}`;
+  return {
+    id: dirPath,
+    kind: existing?.label ?? "dir",
+    content: safeContent,
+  };
+}
+
+function prepareDirectoryEnrichment(
   db: DatabaseSync,
   rawPath: string,
-  options: { force?: boolean } = {},
-): EnrichResult {
+  options: EnrichOptions = {},
+): PreparedDir {
   const dirPath = normalizePath(rawPath);
   const existing = getNode(db, dirPath);
 
@@ -749,8 +842,9 @@ export function enrichDirectory(
   const hasGit = entryNames.some((n) => n.toLowerCase() === ".git");
 
   const metaFiles = [pkgFile, pyFile, readmeFile].filter((f): f is string => Boolean(f));
+  const hasManual = options.summary !== undefined || options.tags !== undefined;
 
-  if (!options.force && existing?.enriched_at) {
+  if (!options.force && !options.semantic && !hasManual && existing?.enriched_at) {
     const anyNewer = metaFiles.some((f) => {
       try {
         return lstatSync(join(dirPath, f)).mtimeMs > (existing.enriched_at ?? 0);
@@ -760,12 +854,20 @@ export function enrichDirectory(
     });
     if (!anyNewer) {
       return {
-        path: dirPath,
-        cached: true,
-        summary: existing.summary,
-        meta: existing.meta_json
-          ? (JSON.parse(existing.meta_json) as Record<string, unknown>)
-          : null,
+        dirPath,
+        existing,
+        statMtimeMs: stat.mtimeMs,
+        entryNames,
+        meta: {},
+        summaryParts: [],
+        cachedResult: {
+          path: dirPath,
+          cached: true,
+          summary: existing.summary,
+          meta: existing.meta_json
+            ? (JSON.parse(existing.meta_json) as Record<string, unknown>)
+            : null,
+        },
       };
     }
   }
@@ -811,8 +913,68 @@ export function enrichDirectory(
     }
   }
 
-  const rawSummary = summaryParts.join(" — ").slice(0, 500);
-  const summary = rawSummary ? sanitizeText(rawSummary) : null;
+  return {
+    dirPath,
+    existing,
+    statMtimeMs: stat.mtimeMs,
+    entryNames,
+    meta,
+    summaryParts,
+    ...(options.semantic
+      ? { semanticItem: buildSemanticItem(dirPath, existing, entryNames, meta, readmeFile) }
+      : {}),
+  };
+}
+
+function persistDirectoryEnrichment(
+  db: DatabaseSync,
+  prepared: PreparedDir,
+  options: EnrichOptions,
+  semanticData?: { summary?: unknown; tags?: unknown; backend?: string },
+): EnrichResult {
+  const { dirPath, existing, statMtimeMs, entryNames, meta, summaryParts } = prepared;
+  const manualSummary = options.summary !== undefined ? sanitizeText(options.summary) : undefined;
+  const manualTags = sanitizeTags(options.tags);
+
+  let semanticSummary: string | null = null;
+  let semanticTags: string[] = [];
+  if (semanticData) {
+    if (typeof semanticData.summary === "string") {
+      semanticSummary = sanitizeText(semanticData.summary);
+    }
+    if (Array.isArray(semanticData.tags)) {
+      semanticTags = sanitizeTags(
+        semanticData.tags.filter((t): t is string => typeof t === "string"),
+      );
+    }
+    meta.semantic = {
+      backend: semanticData.backend ?? "none",
+      ...(semanticSummary ? { summary: semanticSummary } : {}),
+      ...(semanticTags.length > 0 ? { tags: semanticTags } : {}),
+    };
+  }
+
+  const combinedTags = sanitizeTags([...manualTags, ...semanticTags]);
+  if (combinedTags.length > 0) {
+    meta.tags = combinedTags;
+  }
+  if (options.summary !== undefined || options.tags !== undefined) {
+    meta.manual = true;
+  }
+
+  let baseSummary: string | null;
+  if (manualSummary !== undefined) {
+    baseSummary = manualSummary;
+  } else if (semanticSummary) {
+    baseSummary = semanticSummary;
+  } else if (summaryParts.length > 0) {
+    const rawSummary = summaryParts.join(" — ").slice(0, 500);
+    baseSummary = rawSummary ? sanitizeText(rawSummary) : null;
+  } else {
+    baseSummary = existing?.summary ?? null;
+  }
+
+  const summary = appendTagsToSummary(baseSummary, combinedTags);
   const metaJson = Object.keys(meta).length > 0 ? JSON.stringify(meta) : null;
   const now = Date.now();
 
@@ -839,7 +1001,7 @@ export function enrichDirectory(
       dirName,
       label,
       label ? "auto" : null,
-      stat.mtimeMs,
+      statMtimeMs,
       now,
       now,
       summary,
@@ -855,19 +1017,91 @@ export function enrichDirectory(
   };
 }
 
-export function enrichPending(
+export async function enrichDirectory(
   db: DatabaseSync,
-  options: { limit?: number; force?: boolean } = {},
-): EnrichResult[] {
+  rawPath: string,
+  options: EnrichOptions = {},
+): Promise<EnrichResult> {
+  const prepared = prepareDirectoryEnrichment(db, rawPath, options);
+  if (prepared.cachedResult) return prepared.cachedResult;
+
+  let semanticData: { summary?: unknown; tags?: unknown; backend?: string } | undefined;
+  if (options.semantic && prepared.semanticItem) {
+    const batch = await enrichBatch([prepared.semanticItem], FS_ENRICH_SCHEMA, {
+      schemaVersion: "ops-fs-v1",
+      ...options.enrichOpts,
+    });
+    const first = batch.results[0];
+    if (first) {
+      semanticData = {
+        ...first.data,
+        backend: first.backend,
+      };
+    }
+  }
+
+  return persistDirectoryEnrichment(db, prepared, options, semanticData);
+}
+
+export async function enrichPending(
+  db: DatabaseSync,
+  options: {
+    limit?: number;
+    force?: boolean;
+    semantic?: boolean;
+    enrichOpts?: EnrichBatchOptions;
+  } = {},
+): Promise<EnrichResult[]> {
   const limit = Math.max(1, Math.min(options.limit ?? 20, 100));
   const sql = options.force
     ? "SELECT path FROM nodes WHERE kind = 'dir' AND label IN ('project', 'root') ORDER BY path ASC LIMIT ?"
     : "SELECT path FROM nodes WHERE kind = 'dir' AND label IN ('project', 'root') AND enriched_at IS NULL ORDER BY path ASC LIMIT ?";
   const rows = db.prepare(sql).all(limit) as { path: string }[];
-  const results: EnrichResult[] = [];
+
+  const preparedList: PreparedDir[] = [];
   for (const row of rows) {
     if (!existsSync(row.path)) continue;
-    results.push(enrichDirectory(db, row.path, { force: options.force === true }));
+    preparedList.push(
+      prepareDirectoryEnrichment(db, row.path, {
+        ...(options.force !== undefined ? { force: options.force } : {}),
+        ...(options.semantic !== undefined ? { semantic: options.semantic } : {}),
+      }),
+    );
+  }
+
+  const semanticMap = new Map<string, { summary?: unknown; tags?: unknown; backend?: string }>();
+  if (options.semantic) {
+    const items = preparedList
+      .map((p) => p.semanticItem)
+      .filter((item): item is EnrichItem => Boolean(item));
+    if (items.length > 0) {
+      const batch = await enrichBatch(items, FS_ENRICH_SCHEMA, {
+        schemaVersion: "ops-fs-v1",
+        ...options.enrichOpts,
+      });
+      for (const r of batch.results) {
+        semanticMap.set(r.id, { ...r.data, backend: r.backend });
+      }
+    }
+  }
+
+  const results: EnrichResult[] = [];
+  for (const prepared of preparedList) {
+    if (prepared.cachedResult) {
+      results.push(prepared.cachedResult);
+      continue;
+    }
+    results.push(
+      persistDirectoryEnrichment(
+        db,
+        prepared,
+        {
+          ...(options.force !== undefined ? { force: options.force } : {}),
+          ...(options.semantic !== undefined ? { semantic: options.semantic } : {}),
+        },
+        semanticMap.get(prepared.dirPath),
+      ),
+    );
   }
   return results;
 }
