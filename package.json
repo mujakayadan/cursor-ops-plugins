@@ -1,10 +1,10 @@
 {
-  "name": "cursor-ops-plugins",
+  "name": "tickit",
   "version": "1.13.0",
   "private": true,
   "license": "MIT",
   "author": "Muja Kayadan",
-  "description": "Cursor plugin suite for least-privilege agent operations: tiered MCP servers, guardrail hooks, skills and evals. The marketplace manifest is the plugin list.",
+  "description": "Canonical plugin toolkit for least-privilege agent operations: tiered MCP servers, guardrail hooks, skills, and evals.",
   "type": "module",
   "packageManager": "pnpm@11.20.0",
   "engines": {

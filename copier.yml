@@ -1,5 +1,5 @@
 # Project scaffolds for Python, TypeScript and Java.
-#   uvx copier copy --trust gh:mujakayadan/cursor-ops-plugins my-project
+#   uvx copier copy --trust gh:mujakayadan/tickit my-project
 #   uvx copier update --trust            (from inside a generated project)
 # The ops-scaffold plugin drives this file through its scaffold_create / scaffold_update tools.
 

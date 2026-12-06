@@ -1,6 +1,6 @@
 # Agent guide
 
-This repository is a Cursor plugin suite (see [README.md](README.md)). Two jobs come up: setting the suite up on a machine, and changing the suite itself.
+This repository is the `tickit` canonical plugin toolkit (see [README.md](README.md)). Two jobs come up: setting the suite up on a machine, and changing the suite itself.
 
 ## Set up the suite on this machine
 
@@ -24,10 +24,10 @@ $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [En
 
 ### 2. Clone
 
-Clone to the folder the user named, otherwise `~/code/cursor-ops-plugins`. Skip this if you are already inside the checkout.
+Clone to the folder the user named, otherwise `~/code/tickit`. Skip this if you are already inside the checkout.
 
 ```powershell
-git clone https://github.com/mujakayadan/cursor-ops-plugins.git <folder>
+git clone https://github.com/mujakayadan/tickit.git <folder>
 ```
 
 The loader and the `ops` launcher record this path, so the checkout must stay where it is. After moving it, run `node scripts/ops.ts install` from the new location. The suite has no runtime dependencies, so `pnpm install` is only needed for development.
