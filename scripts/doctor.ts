@@ -103,8 +103,8 @@ function identity(out: unknown): string {
   return "authenticated";
 }
 
-function signInFix(provider: Provider, tier: ServerTier, cfg: Config | undefined): string {
-  const configured = cfg?.providers[provider.id]?.credentials?.[tier];
+export function signInFix(provider: Provider, tier: ServerTier, cfg: Config | undefined): string {
+  const configured = cfg ? tierCredentials(provider.id, tier, cfg) : undefined;
   if (configured && (configured.args.length || Object.keys(configured.env).length)) {
     return `sign in the identity set in providers.${provider.id}.credentials.${tier} (ops-onboarding skill)`;
   }
