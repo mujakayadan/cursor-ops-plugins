@@ -9,6 +9,7 @@ import architecture from "../plugins/ops-architecture/provider.ts";
 import aws, { hideEnvValues } from "../plugins/ops-aws/provider.ts";
 import control from "../plugins/ops-control/provider.ts";
 import digitalocean from "../plugins/ops-digitalocean/provider.ts";
+import fs from "../plugins/ops-fs/provider.ts";
 import github, {
   assertBranchDeletable,
   assertChecksGreen,
@@ -73,6 +74,7 @@ const providers = [
   research,
   yarba,
   inhouse,
+  fs,
 ];
 
 describe("provider list", () => {

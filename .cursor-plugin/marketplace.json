@@ -99,6 +99,10 @@
     {
       "name": "ops-inhouse",
       "source": "./plugins/ops-inhouse"
+    },
+    {
+      "name": "ops-fs",
+      "source": "./plugins/ops-fs"
     }
   ]
 }

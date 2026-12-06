@@ -1,0 +1,31 @@
+---
+name: fs
+description: >-
+  Index, label, and search personal and coding folders in the local SQLite +
+  FTS5 filesystem tree under ~/.ops/fs/index.sqlite. Use when locating projects
+  or files across local roots, registering scan roots, marking noisy folders
+  as skip/noise, or enriching project metadata from README, package.json, and
+  pyproject.toml.
+---
+
+# Filesystem Tree Index
+
+`ops-fs` is a read-only plugin that maintains a local SQLite + FTS5 index of your personal and coding directories under `~/.ops/fs/index.sqlite` (respecting `OPS_HOME` and `OPS_FS_DB`). It never modifies user files and never reads secret files (`.env*`, `*.jks`, `*.pem`, `*.key`, `*password*`).
+
+## Folder labels
+
+Directories have three labels:
+
+- `root`: top-level folders to scan when `fs_scan` is called without `paths`.
+- `project`: auto-detected on directories containing `.git`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, etc., or set manually.
+- `skip` (alias `noise`): stops traversal immediately and prunes any previously indexed descendants. Built-in skip rules cover `node_modules`, `.git`, `.venv`, `System32`, `$RECYCLE.BIN`, `Temp`, `/tmp`, `dist`, `build`, etc.
+
+User-set labels (`fs_label`) are preserved across re-scans; pass `clear` to revert a directory to automatic labeling.
+
+## Workflow
+
+1. Check `fs_status` or `fs_roots` to see registered roots and index counts.
+2. Register roots with `fs_label` (`label: "root"`) and mark unwanted subtrees with `label: "skip"`.
+3. Run `fs_scan` for fast incremental `mtime`/`size` updates.
+4. Run `fs_enrich` on specific directories or pending projects to extract `package.json`, `pyproject.toml`, and `README` summaries into FTS5.
+5. Query with `fs_search` (FTS5 + `label`/`kind`/`ext`/`underPath` filters) or browse with `fs_tree`.
