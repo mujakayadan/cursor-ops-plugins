@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
-import type { ProviderConfig, ToolContext } from "../packages/core/types.ts";
+import type { Cli, ProviderConfig, ToolContext } from "../packages/core/types.ts";
 import architecture from "../plugins/ops-architecture/provider.ts";
 import aws, { hideEnvValues } from "../plugins/ops-aws/provider.ts";
 import control from "../plugins/ops-control/provider.ts";
 import digitalocean from "../plugins/ops-digitalocean/provider.ts";
 import github, {
+  assertBranchDeletable,
   assertChecksGreen,
+  assertValidBranchName,
+  buildPrPatch,
   mergeMethodFor,
+  parseGitHubRemote,
   planKeyOf,
+  prepareSeedSource,
   resolveKeys,
   rulesetFor,
   updatedBody,
@@ -450,5 +456,252 @@ describe("inhouse status", () => {
       },
       trigger_ws_message_id: "abc123",
     });
+  });
+});
+
+describe("github empty-repo bootstrap", () => {
+  const gitEnv = (): NodeJS.ProcessEnv => {
+    const env = { ...process.env };
+    for (const k of [
+      "GIT_DIR",
+      "GIT_WORK_TREE",
+      "GIT_INDEX_FILE",
+      "GIT_COMMON_DIR",
+      "GIT_PREFIX",
+    ]) {
+      delete env[k];
+    }
+    return env;
+  };
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8" }).trim();
+
+  it("extracts owner/repo from HTTPS and SSH GitHub remotes", () => {
+    assert.equal(parseGitHubRemote("https://github.com/acme/app.git"), "acme/app");
+    assert.equal(parseGitHubRemote("https://github.com/acme/app/"), "acme/app");
+    assert.equal(parseGitHubRemote("git@github.com:acme/app.git"), "acme/app");
+    assert.equal(parseGitHubRemote("ssh://git@github.com/acme/app"), "acme/app");
+    assert.equal(parseGitHubRemote("https://gitlab.example.com/acme/app.git"), undefined);
+    assert.equal(parseGitHubRemote("https://token@github.com/acme/app.git"), undefined);
+  });
+
+  it("validates local repo root, main branch, and configures matching origin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-gh-seed-"));
+    try {
+      await assert.rejects(() => prepareSeedSource("acme/app", "relative/path"), /absolute path/);
+      await assert.rejects(
+        () => prepareSeedSource("acme/app", join(dir, "missing")),
+        /does not exist/,
+      );
+      await assert.rejects(() => prepareSeedSource("acme/app", dir), /root directory of a local/);
+
+      git(dir, "init", "-b", "dev");
+      git(dir, "config", "user.name", "Test User");
+      git(dir, "config", "user.email", "test@example.com");
+      const nested = join(dir, "sub");
+      mkdirSync(nested);
+      writeFileSync(join(nested, "README.md"), "hi\n");
+      git(dir, "add", ".");
+      git(dir, "commit", "-m", "chore: init");
+
+      await assert.rejects(() => prepareSeedSource("acme/app", nested), /root directory/);
+      await assert.rejects(() => prepareSeedSource("acme/app", dir), /no `main` branch/);
+
+      git(dir, "branch", "-m", "dev", "main");
+      await prepareSeedSource("acme/app", dir);
+      assert.equal(git(dir, "remote", "get-url", "origin"), "https://github.com/acme/app.git");
+
+      git(dir, "remote", "set-url", "origin", "git@github.com:acme/other.git");
+      await assert.rejects(() => prepareSeedSource("acme/app", dir), /instead of "acme\/app"/);
+
+      git(dir, "remote", "set-url", "origin", "git@github.com:ACME/app.git");
+      await prepareSeedSource("acme/app", dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires source only when remote has no branches, and skips seeding when main exists", async () => {
+    const bootstrap = github.tools.find((t) => t.name === "github_repo_bootstrap");
+    const run = bootstrap?.run;
+    assert.ok(run);
+
+    const makeCli = (branches: string[], defaultBranch: string): Cli =>
+      (async (args: string[]) => {
+        const path = args[0] === "api" ? (args.find((x) => x.startsWith("repos/")) ?? "") : "";
+        if (path === "repos/acme/app" && !args.includes("-X")) {
+          return { default_branch: defaultBranch, visibility: "private" };
+        }
+        if (path === "repos/acme/app/branches") return branches.join("\n");
+        if (path === "repos/acme/app/git/ref/heads/main") return { object: { sha: "abc123" } };
+        if (path === "repos/acme/app/rulesets") return "unavailable";
+        return "";
+      }) as unknown as Cli;
+
+    await assert.rejects(
+      async () => run({ repo: "acme/app" }, { cli: makeCli([], "main") } as unknown as ToolContext),
+      /has no branches yet.*Pass `source`/,
+    );
+
+    await assert.rejects(
+      async () =>
+        run({ repo: "acme/app" }, { cli: makeCli(["other"], "other") } as unknown as ToolContext),
+      /default branch is "other"/,
+    );
+
+    const result = await run(
+      { repo: "acme/app", source: join(tmpdir(), "nonexistent-never-touched") },
+      { cli: makeCli(["main", "dev"], "main") } as unknown as ToolContext,
+    );
+    assert.deepEqual((result as { branches: unknown }).branches, {
+      created: [],
+      existing: ["main", "dev"],
+    });
+  });
+});
+
+describe("github PR edit, default branch, and merged branch delete", () => {
+  it("validates branch names and builds PR patch payloads", () => {
+    assert.equal(assertValidBranchName("main"), "main");
+    assert.equal(assertValidBranchName("octocat/feat/one"), "octocat/feat/one");
+    assert.throws(() => assertValidBranchName("../secret"), /Invalid branch name/);
+    assert.throws(() => assertValidBranchName("refs/heads/main"), /Invalid branch name/);
+    assert.throws(() => assertValidBranchName("/leading"), /Invalid branch name/);
+
+    assert.deepEqual(buildPrPatch({ base: "main", title: "chore: release" }), {
+      base: "main",
+      title: "chore: release",
+    });
+    assert.throws(() => buildPrPatch({ base: "bad..ref" }), /Invalid branch name/);
+  });
+
+  it("enforces safety guards on branch deletion", () => {
+    assert.throws(() => assertBranchDeletable("main", "master", 0), /protected environment branch/);
+    assert.throws(() => assertBranchDeletable("Dev", "main", 0), /protected environment branch/);
+    assert.throws(() => assertBranchDeletable("master", "master", 0), /current default branch/);
+    assert.throws(() => assertBranchDeletable("master", "main", 2), /2 commit\(s\) not yet/);
+    assertBranchDeletable("master", "main", 0);
+  });
+
+  it("edits PR fields and draft status", async () => {
+    const tool = github.tools.find((t) => t.name === "github_pr_edit");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const calls: { args: string[]; input?: string | undefined }[] = [];
+    const cli = (async (args: string[], opts?: { input?: string }) => {
+      calls.push({ args, input: opts?.input });
+      if (args[0] === "pr" && args[1] === "view") return { number: 1, baseRefName: "main" };
+      return {};
+    }) as unknown as Cli;
+
+    await assert.rejects(
+      async () => run({ repo: "acme/app", number: 1 }, { cli } as unknown as ToolContext),
+      /at least one field/,
+    );
+
+    const out = await run({ repo: "acme/app", number: 1, base: "main", draft: false }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(out, { number: 1, baseRefName: "main" });
+    assert.deepEqual(calls[0]?.args, [
+      "api",
+      "-X",
+      "PATCH",
+      "repos/acme/app/pulls/1",
+      "--input",
+      "-",
+    ]);
+    assert.equal(calls[0]?.input, '{"base":"main"}');
+    assert.deepEqual(calls[1]?.args, ["pr", "ready", "1", "-R", "acme/app"]);
+  });
+
+  it("switches repository default branch to an existing branch", async () => {
+    const tool = github.tools.find((t) => t.name === "github_repo_set_default_branch");
+    const run = tool?.run;
+    assert.ok(run);
+
+    let hasMain = false;
+    const calls: string[][] = [];
+    const cli = (async (args: string[]) => {
+      calls.push(args);
+      if (args[1] === "repos/acme/app") return { default_branch: "master" };
+      if (args[1] === "repos/acme/app/git/ref/heads/main") {
+        if (!hasMain) throw new Error("Not Found");
+        return { object: { sha: "abc" } };
+      }
+      return "";
+    }) as unknown as Cli;
+
+    assert.deepEqual(
+      await run({ repo: "acme/app", branch: "master" }, { cli } as unknown as ToolContext),
+      { repo: "acme/app", defaultBranch: "master", changed: false },
+    );
+
+    await assert.rejects(
+      async () => run({ repo: "acme/app", branch: "main" }, { cli } as unknown as ToolContext),
+      /does not exist/,
+    );
+
+    hasMain = true;
+    const updated = await run({ repo: "acme/app", branch: "main" }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(updated, {
+      repo: "acme/app",
+      defaultBranch: "main",
+      previousDefaultBranch: "master",
+      changed: true,
+    });
+    assert.ok(calls.some((c) => c[1] === "-X" && c[2] === "PATCH" && c[3] === "repos/acme/app"));
+  });
+
+  it("deletes a non-env, non-default branch only when fully merged", async () => {
+    const tool = github.tools.find((t) => t.name === "github_branch_delete");
+    const run = tool?.run;
+    assert.ok(run);
+
+    let defaultBranch = "main";
+    let aheadBy = 0;
+    const deletedPaths: string[] = [];
+    const cli = (async (args: string[]) => {
+      if (args[1] === "repos/acme/app") return { default_branch: defaultBranch };
+      if (args[1] === "repos/acme/app/git/ref/heads/master") return { object: { sha: "abc" } };
+      if (args[1] === `repos/acme/app/compare/${defaultBranch}...master`) {
+        return { status: aheadBy === 0 ? "identical" : "ahead", ahead_by: aheadBy };
+      }
+      if (args[1] === "-X" && args[2] === "DELETE") deletedPaths.push(args[3] ?? "");
+      return "";
+    }) as unknown as Cli;
+
+    await assert.rejects(
+      async () => run({ repo: "acme/app", branch: "dev" }, { cli } as unknown as ToolContext),
+      /protected environment branch/,
+    );
+
+    defaultBranch = "master";
+    await assert.rejects(
+      async () => run({ repo: "acme/app", branch: "master" }, { cli } as unknown as ToolContext),
+      /current default branch/,
+    );
+
+    defaultBranch = "main";
+    aheadBy = 1;
+    await assert.rejects(
+      async () => run({ repo: "acme/app", branch: "master" }, { cli } as unknown as ToolContext),
+      /1 commit\(s\) not yet/,
+    );
+
+    aheadBy = 0;
+    const res = await run({ repo: "acme/app", branch: "master" }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(res, {
+      repo: "acme/app",
+      deleted: "master",
+      comparedTo: "main",
+      status: "identical",
+    });
+    assert.deepEqual(deletedPaths, ["repos/acme/app/git/refs/heads/master"]);
   });
 });

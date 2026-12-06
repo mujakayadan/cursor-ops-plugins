@@ -174,4 +174,19 @@ describe("gitops branch guardrails", () => {
   it("ignores the branch when the payload has no cwd", () => {
     assert.equal(decideIn("", "git commit -m x"), "allow");
   });
+  it("accepts quoted valid branch names and rejects quoted invalid or mismatched ones", () => {
+    assert.equal(
+      decide(
+        'git -C "/tmp/repo" worktree add -b "octocat/feat/dedicated-worktree-root" "/tmp/wt" origin/dev',
+      ),
+      "allow",
+    );
+    assert.equal(decide("git switch -c 'octocat/fix/login-crash'"), "allow");
+    assert.equal(decide('git checkout -b "dev"'), "allow");
+    assert.equal(decide('git branch "octocat/chore/bump-deps"'), "allow");
+
+    assert.equal(decide('git worktree add -b "tmp" /tmp/wt'), "deny");
+    assert.equal(decide("git switch -c 'octocat/fix/Login'"), "deny");
+    assert.equal(decide("git checkout -b \"octocat/feat/mismatched'"), "deny");
+  });
 });

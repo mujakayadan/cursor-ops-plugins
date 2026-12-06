@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { resolveBinary } from "./lib/core/cli.ts";
+import { redact } from "./lib/core/redact.ts";
 import {
   bool,
   dict,
@@ -47,6 +52,62 @@ const OPTIONAL_ENVS = ["qa", "staging"] as const;
 /** Heads `main` accepts: promotions from env branches and Dependabot. */
 const MAIN_SOURCES = /^(?:dev|qa|staging|dependabot\/.+)$/;
 const isEnvBranch = (b: string): boolean => (ENV_BRANCHES as readonly string[]).includes(b);
+const branchRef = (desc = "Branch name.") =>
+  str(desc, { pattern: "^[^\\s~^:?*\\[\\\\]+$", minLength: 1, maxLength: 255 });
+
+/** Rejects malformed or traversal-like branch names and returns the validated name. */
+export function assertValidBranchName(branch: string): string {
+  if (!branch || /^\/|\/$|\.\.|\/\/|\s/.test(branch) || branch.toLowerCase().startsWith("refs/")) {
+    throw new ToolError(`Invalid branch name "${branch}".`);
+  }
+  return branch;
+}
+
+function encodeBranchPath(branch: string): string {
+  return assertValidBranchName(branch)
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+/** Builds a GitHub pull-request PATCH payload from optional edit fields. */
+export function buildPrPatch(input: {
+  base?: string | undefined;
+  title?: string | undefined;
+  body?: string | undefined;
+}): Record<string, string> {
+  const patch: Record<string, string> = {};
+  if (input.base !== undefined) patch.base = assertValidBranchName(input.base);
+  if (input.title !== undefined) patch.title = input.title;
+  if (input.body !== undefined) patch.body = input.body;
+  return patch;
+}
+
+/**
+ * Ensures a remote branch is safe to delete: never an environment branch, never the repository's
+ * current default branch, and must have zero commits ahead of the default branch.
+ */
+export function assertBranchDeletable(
+  branch: string,
+  defaultBranch: string,
+  aheadBy: number,
+): void {
+  const name = assertValidBranchName(branch);
+  const lower = name.toLowerCase();
+  if (ENV_BRANCHES.some((env) => env.toLowerCase() === lower)) {
+    throw new ToolError(`Refusing to delete protected environment branch "${name}".`);
+  }
+  if (defaultBranch.toLowerCase() === lower) {
+    throw new ToolError(
+      `Refusing to delete "${name}" because it is the repository's current default branch.`,
+    );
+  }
+  if (aheadBy > 0) {
+    throw new ToolError(
+      `Refusing to delete "${name}": it has ${aheadBy} commit(s) not yet in "${defaultBranch}". Merge or retarget it first.`,
+    );
+  }
+}
 
 export type MergeMethod = "squash" | "merge";
 
@@ -355,6 +416,130 @@ const PR_FIELDS =
   "number,title,author,state,isDraft,headRefName,baseRefName,reviewDecision,updatedAt,url";
 const RUN_FIELDS =
   "databaseId,displayTitle,workflowName,status,conclusion,headBranch,event,createdAt,url";
+
+const GITHUB_HTTPS_REMOTE =
+  /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i;
+const GITHUB_SSH_REMOTE =
+  /^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i;
+const GIT_REPO_ENV_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+] as const;
+
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "never",
+  };
+  for (const key of GIT_REPO_ENV_VARS) delete env[key];
+  return env;
+}
+
+/** Extracts `owner/repo` from a GitHub HTTPS or SSH remote URL, or undefined if unrelated. */
+export function parseGitHubRemote(url: string): string | undefined {
+  const trimmed = url.trim();
+  return trimmed.match(GITHUB_HTTPS_REMOTE)?.[1] ?? trimmed.match(GITHUB_SSH_REMOTE)?.[1];
+}
+
+function normalizedRealPath(path: string): string {
+  const real = realpathSync.native(path);
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+function execGit(
+  args: string[],
+  cwd: string,
+  timeout = 60000,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const { command, prefixArgs } = resolveBinary("git");
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      command,
+      [...prefixArgs, ...args],
+      { cwd, env: cleanGitEnv(), timeout, windowsHide: true, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        if (err && typeof (err as { code?: unknown }).code !== "number") {
+          reject(err);
+          return;
+        }
+        resolvePromise({ ok: !err, stdout: stdout ?? "", stderr: stderr ?? "" });
+      },
+    );
+  });
+}
+
+async function runGit(args: string[], cwd: string, timeout = 60000): Promise<string> {
+  const res = await execGit(args, cwd, timeout);
+  if (!res.ok) {
+    const detail = redact((res.stderr || res.stdout || "").trim()).slice(0, 1000);
+    throw new ToolError(`git ${args.join(" ")} failed: ${detail}`);
+  }
+  return res.stdout.trim();
+}
+
+async function validateSourceRepo(source: string): Promise<void> {
+  if (!isAbsolute(source)) {
+    throw new ToolError(`\`source\` must be an absolute path (got "${source}").`);
+  }
+  let isDir = false;
+  try {
+    isDir = statSync(source).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) {
+    throw new ToolError(`Source directory "${source}" does not exist.`);
+  }
+  if (!existsSync(join(source, ".git"))) {
+    throw new ToolError(`Source "${source}" must be the root directory of a local git repository.`);
+  }
+  const topLevel = await runGit(["rev-parse", "--show-toplevel"], source).catch(() => null);
+  if (!topLevel || normalizedRealPath(topLevel) !== normalizedRealPath(source)) {
+    throw new ToolError(`Source "${source}" must be the root directory of a local git repository.`);
+  }
+  const hasMain = await execGit(["rev-parse", "--verify", "refs/heads/main"], source, 30000);
+  if (!hasMain.ok) {
+    throw new ToolError(
+      `Local repository "${source}" has no \`main\` branch yet. Commit the initial state on \`main\` first.`,
+    );
+  }
+}
+
+async function ensureMatchingOrigin(repoSlug: string, source: string): Promise<void> {
+  const remoteRes = await execGit(["remote", "get-url", "origin"], source, 30000);
+  if (!remoteRes.ok) {
+    await runGit(["remote", "add", "origin", `https://github.com/${repoSlug}.git`], source);
+    return;
+  }
+  const remoteUrl = remoteRes.stdout.trim();
+  const parsed = parseGitHubRemote(remoteUrl);
+  if (!parsed || parsed.toLowerCase() !== repoSlug.toLowerCase()) {
+    throw new ToolError(
+      `Remote "origin" in "${source}" points to "${redact(remoteUrl)}" instead of "${repoSlug}".`,
+    );
+  }
+}
+
+/**
+ * Validates `source` is a local git repo root with `refs/heads/main` and configures `origin` to
+ * match `repoSlug` when absent. Kept separate from pushing so callers fail before network I/O.
+ */
+export async function prepareSeedSource(repoSlug: string, source: string): Promise<void> {
+  await validateSourceRepo(source);
+  await ensureMatchingOrigin(repoSlug, source);
+}
+
+/** Validates `source` is a local git repo root with `main` matching `repoSlug`, then pushes initial `main`. */
+export async function seedEmptyMain(repoSlug: string, source: string): Promise<void> {
+  await prepareSeedSource(repoSlug, source);
+  await runGit(["push", "-u", "origin", "refs/heads/main:refs/heads/main"], source, 120000);
+}
 
 const tools = [
   tool({
@@ -666,6 +851,54 @@ const tools = [
       }),
   }),
   tool({
+    name: "github_pr_edit",
+    title: "Edit pull request",
+    tier: "write",
+    description:
+      "Update a pull request's base branch, title, body, or draft state (e.g. retarget base branch, fix title, or mark ready/draft).",
+    input: obj(
+      {
+        repo,
+        number,
+        base: branchRef("New base branch."),
+        title: str("New PR title.", { minLength: 1, maxLength: 256 }),
+        body,
+        draft: bool("Convert to draft (true) or mark ready for review (false)."),
+      },
+      ["repo", "number"],
+    ),
+    scope: ownerScope,
+    summarize: (a) => {
+      const parts = [
+        a.base ? `base→${a.base}` : "",
+        a.title ? `title="${a.title.slice(0, 60)}"` : "",
+        a.body ? "update body" : "",
+        a.draft === true ? "mark draft" : a.draft === false ? "mark ready" : "",
+      ].filter(Boolean);
+      return `${a.repo}#${a.number}: ${parts.join(", ") || "no changes"}`;
+    },
+    run: async (a, { cli }) => {
+      const patch = buildPrPatch(a);
+      if (!Object.keys(patch).length && a.draft === undefined) {
+        throw new ToolError("Provide at least one field to update (base, title, body, or draft).");
+      }
+      const n = String(a.number);
+      if (Object.keys(patch).length) {
+        await cli(["api", "-X", "PATCH", `repos/${a.repo}/pulls/${n}`, "--input", "-"], {
+          input: JSON.stringify(patch),
+          parse: "json",
+        });
+      }
+      if (a.draft !== undefined) {
+        const args = ["pr", "ready", n, "-R", a.repo, ...(a.draft ? ["--undo"] : [])];
+        await cli(args, { parse: "text" });
+      }
+      return cli<JsonObject>(["pr", "view", n, "-R", a.repo, "--json", PR_FIELDS], {
+        parse: "json",
+      });
+    },
+  }),
+  tool({
     name: "github_issue_create",
     title: "Create issue",
     tier: "write",
@@ -890,10 +1123,14 @@ const tools = [
     title: "Bootstrap GitOps repository",
     tier: "write",
     description:
-      "Apply the GitOps standard to a repository whose main exists: create dev (and optional qa/staging) from main, set merge settings, labels, branch rulesets where the plan allows, and optionally link a project.",
+      "Apply the GitOps standard to a repository: push initial main from `source` when the remote repository is empty, create dev (and optional qa/staging) from main, set merge settings, labels, branch rulesets where the plan allows, and optionally link a project.",
     input: obj(
       {
         repo,
+        source: str(
+          "Absolute path of a local git repository whose main branch should be pushed when the remote repository is empty.",
+          { minLength: 1, maxLength: 1024 },
+        ),
         environments: list(
           oneOf([...OPTIONAL_ENVS], "Extra environment branch."),
           "Extra environment branches besides main and dev. Only when the user asks.",
@@ -910,19 +1147,10 @@ const tools = [
     ),
     scope: ownerScope,
     summarize: (a) =>
-      `${a.repo}: branches main, dev${(a.environments ?? []).map((e) => `, ${e}`).join("")}; settings, labels, rulesets${a.project ? `, project ${a.project}` : ""}`,
+      `${a.repo}: ${a.source ? `seed main from ${a.source}; ` : ""}branches main, dev${(a.environments ?? []).map((e) => `, ${e}`).join("")}; settings, labels, rulesets${a.project ? `, project ${a.project}` : ""}`,
     run: async (a, { cli }) => {
       const info = await cli<{ default_branch: string; visibility: string }>(
         ["api", `repos/${a.repo}`],
-        { parse: "json" },
-      );
-      if (info.default_branch !== "main") {
-        throw new ToolError(
-          `The default branch is "${info.default_branch}". Push main and make it the default first.`,
-        );
-      }
-      const main = await cli<{ object: { sha: string } }>(
-        ["api", `repos/${a.repo}/git/ref/heads/main`],
         { parse: "json" },
       );
       const existing = new Set(
@@ -934,8 +1162,32 @@ const tools = [
           .split(/\r?\n/)
           .filter(Boolean),
       );
+      let seededMain = false;
+      if (existing.size === 0) {
+        if (!a.source) {
+          throw new ToolError(
+            `Repository "${a.repo}" has no branches yet. Pass \`source\` (absolute path to the local git repo with an initial commit on \`main\`) to push \`main\` first, or use \`github_repo_create\` with \`source\` for new repositories.`,
+          );
+        }
+        await seedEmptyMain(a.repo, a.source);
+        seededMain = true;
+        existing.add("main");
+        if (info.default_branch !== "main") {
+          await cli(["api", "-X", "PATCH", `repos/${a.repo}`, "-f", "default_branch=main"], {
+            parse: "text",
+          });
+        }
+      } else if (info.default_branch !== "main") {
+        throw new ToolError(
+          `The default branch is "${info.default_branch}". Push main and make it the default first.`,
+        );
+      }
+      const main = await cli<{ object: { sha: string } }>(
+        ["api", `repos/${a.repo}/git/ref/heads/main`],
+        { parse: "json" },
+      );
       const envs = ["main", "dev", ...new Set(a.environments ?? [])];
-      const created: string[] = [];
+      const created: string[] = seededMain ? ["main"] : [];
       for (const b of envs) {
         if (existing.has(b)) continue;
         await cli(
@@ -1064,6 +1316,84 @@ const tools = [
         labels: Object.keys(GITOPS_LABELS),
         rulesets,
         ...(project ? { project } : {}),
+      };
+    },
+  }),
+
+  tool({
+    name: "github_repo_set_default_branch",
+    title: "Set repository default branch",
+    tier: "write",
+    description:
+      "Switch a repository's default branch on GitHub to an existing branch (e.g. migrating master → main before github_repo_bootstrap).",
+    input: obj({ repo, branch: branchRef("Existing target branch name.") }, ["repo", "branch"]),
+    scope: ownerScope,
+    summarize: (a) => `${a.repo}: set default branch → ${a.branch}`,
+    run: async (a, { cli }) => {
+      const target = assertValidBranchName(a.branch);
+      const info = await cli<{ default_branch: string }>(["api", `repos/${a.repo}`], {
+        parse: "json",
+      });
+      if (info.default_branch === target) {
+        return { repo: a.repo, defaultBranch: target, changed: false };
+      }
+      const encoded = encodeBranchPath(target);
+      await cli(["api", `repos/${a.repo}/git/ref/heads/${encoded}`], { parse: "json" }).catch(
+        () => {
+          throw new ToolError(`Branch "${target}" does not exist on ${a.repo}. Push it first.`);
+        },
+      );
+      await cli(["api", "-X", "PATCH", `repos/${a.repo}`, "--input", "-"], {
+        input: JSON.stringify({ default_branch: target }),
+        parse: "text",
+      });
+      return {
+        repo: a.repo,
+        defaultBranch: target,
+        previousDefaultBranch: info.default_branch,
+        changed: true,
+      };
+    },
+  }),
+
+  tool({
+    name: "github_branch_delete",
+    title: "Delete merged remote branch",
+    tier: "write",
+    description:
+      "Delete a remote branch after verifying it is not an environment branch, not the default branch, and has zero commits ahead of the default branch (e.g. cleaning up legacy master after migrating to main).",
+    input: obj({ repo, branch: branchRef("Remote branch name to delete.") }, ["repo", "branch"]),
+    scope: ownerScope,
+    summarize: (a) => `${a.repo}: delete merged branch ${a.branch}`,
+    run: async (a, { cli }) => {
+      const target = assertValidBranchName(a.branch);
+      assertBranchDeletable(target, "", 0);
+      const info = await cli<{ default_branch: string }>(["api", `repos/${a.repo}`], {
+        parse: "json",
+      });
+      assertBranchDeletable(target, info.default_branch, 0);
+      const encodedTarget = encodeBranchPath(target);
+      await cli(["api", `repos/${a.repo}/git/ref/heads/${encodedTarget}`], {
+        parse: "json",
+      }).catch(() => {
+        throw new ToolError(`Branch "${target}" does not exist on ${a.repo}.`);
+      });
+      const compare = await cli<{ status: string; ahead_by: number }>(
+        [
+          "api",
+          `repos/${a.repo}/compare/${encodeBranchPath(info.default_branch)}...${encodedTarget}`,
+        ],
+        { parse: "json" },
+      );
+      assertBranchDeletable(target, info.default_branch, compare.ahead_by);
+      await cli(["api", "-X", "DELETE", `repos/${a.repo}/git/refs/heads/${encodedTarget}`], {
+        parse: "text",
+      });
+      return {
+        repo: a.repo,
+        deleted: target,
+        comparedTo: info.default_branch,
+        status: compare.status,
       };
     },
   }),
