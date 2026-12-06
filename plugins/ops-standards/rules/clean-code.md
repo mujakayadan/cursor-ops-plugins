@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Clean-code standard applied to every change while ops-standards is installed; code and docs describe only the current state.
-alwaysApply: true
 ---
 
 <!-- Generated from templates/_shared/standards/clean-code.md by scripts/sync-standards.ts. -->

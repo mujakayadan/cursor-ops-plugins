@@ -1,54 +1,74 @@
 [
   {
     "name": "status is a read",
-    "event": "beforeMCPExecution",
-    "input": { "mcp_server_name": "ops-control-read", "tool_name": "control_status", "tool_input": "{}" },
-    "expect": { "permission": "allow" }
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_status",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "audit query is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-control-read",
-      "tool_name": "control_audit",
-      "tool_input": "{\"decision\":\"deny\"}"
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_audit",
+      "toolInput": "{\"decision\":\"deny\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "review settings change asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-control-write",
-      "tool_name": "control_review_set",
-      "tool_input": "{\"lens\":\"docs\",\"lensEnabled\":false}"
+      "mcpServer": "ops-control-write",
+      "mcpTool": "control_review_set",
+      "toolInput": "{\"lens\":\"docs\",\"lensEnabled\":false}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   },
   {
     "name": "plugin toggle asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-control-write",
-      "tool_name": "control_plugin_set",
-      "tool_input": "{\"plugin\":\"ops-latex\",\"enabled\":false}"
+      "mcpServer": "ops-control-write",
+      "mcpTool": "control_plugin_set",
+      "toolInput": "{\"plugin\":\"ops-latex\",\"enabled\":false}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   },
   {
     "name": "profile read is a read",
-    "event": "beforeMCPExecution",
-    "input": { "mcp_server_name": "ops-control-read", "tool_name": "control_profile_get", "tool_input": "{}" },
-    "expect": { "permission": "allow" }
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_profile_get",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "profile change asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-control-write",
-      "tool_name": "control_profile_set",
-      "tool_input": "{\"expertise\":\"senior-engineer\"}"
+      "mcpServer": "ops-control-write",
+      "mcpTool": "control_profile_set",
+      "toolInput": "{\"expertise\":\"senior-engineer\"}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]

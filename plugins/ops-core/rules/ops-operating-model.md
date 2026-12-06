@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Operating model for cloud and SaaS operations through the ops-* MCP servers (GitHub, DigitalOcean, Vercel, AWS).
-alwaysApply: true
 ---
 
 # Cloud operations operating model

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
+import { makeContext } from "../packages/core/mcp-server.ts";
 import { parseAccount, parseModelList, parsePlan } from "../plugins/ops-models/account.ts";
+import modelsProvider from "../plugins/ops-models/provider.ts";
 import { type AccountView, route } from "../plugins/ops-models/route.ts";
 
 const SUBAGENTS = [
@@ -17,6 +19,10 @@ const account = (over: Partial<AccountView> = {}): AccountView => ({
   models: ["composer-2.5", "grok-4.7"],
   cli: "agent",
   ...over,
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("cursor account parsing", () => {
@@ -48,6 +54,51 @@ describe("cursor account parsing", () => {
     assert.equal(parsePlan("Teams"), "teams");
     assert.equal(parsePlan(""), "unknown");
     assert.deepEqual(parseModelList("* composer-2.5  included\nmodel\n"), ["composer-2.5"]);
+  });
+});
+
+describe("multi-harness graceful behavior", () => {
+  it("returns ready unknown account with non-error guidance when Cursor CLI is absent", async () => {
+    const originalPath = process.env.PATH;
+    process.env.PATH = "";
+    try {
+      const tool = modelsProvider.tools.find((t) => t.name === "models_account");
+      assert.ok(tool);
+      const res = (await tool.run({}, makeContext(modelsProvider, tool))) as Record<
+        string,
+        unknown
+      >;
+      if (res.cli === null) {
+        assert.equal(res.plan, "unknown");
+        assert.equal(res.ready, true);
+        assert.match(String(res.note), /Outside Cursor/);
+      } else {
+        assert.equal(res.ready, true);
+      }
+    } finally {
+      process.env.PATH = originalPath;
+    }
+  });
+
+  it("falls back to medium-effort defaults when account is unknown outside Cursor", () => {
+    const unknownAccount = account({
+      plan: "unknown",
+      includedRemaining: null,
+      thirdParty: null,
+      models: [],
+      cli: null,
+    });
+    const routine = route({ task: "routine", account: unknownAccount, subagents: SUBAGENTS });
+    assert.equal(routine.model, "composer-2.5");
+    assert.equal(routine.effort, "medium");
+    assert.equal(routine.taskModel, null);
+    assert.equal(routine.fast, false);
+
+    const hard = route({ task: "hard", account: unknownAccount, subagents: SUBAGENTS });
+    assert.equal(hard.model, "grok-4.7");
+    assert.equal(hard.effort, "medium");
+    assert.equal(hard.taskModel, null);
+    assert.equal(hard.fast, false);
   });
 });
 

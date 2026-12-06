@@ -1,128 +1,121 @@
 import assert from "node:assert/strict";
-import { request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, it, vi } from "vitest";
-import control from "../plugins/ops-control/provider.ts";
-import github from "../plugins/ops-github/provider.ts";
-import { createServeServer } from "../scripts/serve.ts";
+import { join } from "node:path";
+import { afterEach, describe, it, vi } from "vitest";
+import type { RpcReply } from "../packages/core/mcp-server.ts";
+import { SERVE_TOKEN_ENV, serveHealth, serveToken } from "../packages/core/suite.ts";
+import type { Provider } from "../packages/core/types.ts";
+import defaultHubBuilder, { buildHubHandlers } from "../scripts/hub.ts";
+import { PLUGINS_DIR, providerPlugins, REPO_ROOT } from "../scripts/lib.ts";
+import { serveCommandArgs } from "../scripts/serve-client.ts";
 
-const TOKEN = "test-token-0123456789";
-let server: Server;
-let base: string;
-let shutdowns = 0;
-
-function post(path: string, body: unknown, headers: Record<string, string> = {}) {
-  return fetch(`${base}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, ...headers },
-    body: JSON.stringify(body),
-  });
-}
-
-beforeAll(async () => {
-  server = createServeServer({
-    token: TOKEN,
-    providers: [github, control],
-    head: "abc123",
-    onShutdown: () => shutdowns++,
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env[SERVE_TOKEN_ENV];
 });
 
-afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
-
-describe("shared read server", () => {
-  it("reports health without a token", async () => {
-    const res = await fetch(`${base}/health`);
-    assert.equal(res.status, 200);
-    assert.deepEqual(((await res.json()) as { providers: string[] }).providers, [
-      "github",
-      "control",
-    ]);
+describe("litemcp unified read hub", () => {
+  it("exports buildHubHandlers as both named and default export", () => {
+    assert.equal(defaultHubBuilder, buildHubHandlers);
   });
 
-  it("rejects a missing or wrong token", async () => {
-    const body = { jsonrpc: "2.0", id: 1, method: "tools/list" };
-    assert.equal((await post("/mcp/github", body, { authorization: "" })).status, 401);
-    assert.equal((await post("/mcp/github", body, { authorization: "Bearer nope" })).status, 401);
-  });
+  it("mounts all 18 provider read tiers and refuses write/privileged tools", async () => {
+    const handlers = await buildHubHandlers({ suiteRoot: REPO_ROOT });
+    const pluginNames = providerPlugins();
+    assert.equal(pluginNames.length, 18);
 
-  it("logs a burst of identical refusals once, without the token", async () => {
-    const lines: string[] = [];
-    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-      lines.push(String(chunk));
-      return true;
-    });
-    try {
-      for (let i = 0; i < 5; i++) {
-        const res = await post("/mcp/nope", { jsonrpc: "2.0", id: 1, method: "tools/list" });
-        assert.equal(res.status, 404);
+    const expectedProviders = await Promise.all(
+      pluginNames.map(async (dir) => {
+        const mod = (await import(join(PLUGINS_DIR, dir, "provider.ts"))) as {
+          default: Provider;
+        };
+        return mod.default;
+      }),
+    );
+
+    assert.deepEqual(Object.keys(handlers).sort(), expectedProviders.map((p) => p.id).sort());
+
+    for (const provider of expectedProviders) {
+      const handle = handlers[provider.id];
+      assert.ok(handle, `missing handler for ${provider.id}`);
+
+      const init = (await handle({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" },
+      })) as RpcReply & { result: { serverInfo: { name: string } } };
+      assert.equal(init.result.serverInfo.name, `ops-${provider.id}-read`);
+
+      const ping = (await handle({ jsonrpc: "2.0", id: 2, method: "ping" })) as RpcReply;
+      assert.ok("result" in ping);
+
+      const list = (await handle({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/list",
+      })) as RpcReply & { result: { tools: { name: string }[] } };
+      const expectedReads = provider.tools.filter((t) => t.tier === "read").map((t) => t.name);
+      assert.deepEqual(list.result.tools.map((t) => t.name).sort(), expectedReads.sort());
+
+      const nonRead = provider.tools.find((t) => t.tier !== "read");
+      if (nonRead) {
+        const denied = (await handle({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: nonRead.name, arguments: {} },
+        })) as RpcReply & { result: { isError?: boolean } };
+        assert.equal(denied.result.isError, true, `${provider.id} should refuse ${nonRead.name}`);
       }
-    } finally {
-      spy.mockRestore();
+
+      const note = await handle({
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      });
+      assert.equal(note, undefined);
     }
-    const refused = lines.filter((l) => l.includes("unknown server"));
-    assert.equal(refused.length, 1);
-    assert.match(refused[0] ?? "", /auth=ok/);
-    assert.ok(!refused[0]?.includes(TOKEN));
   });
 
-  it("rejects web pages and rebound host names", async () => {
-    const body = { jsonrpc: "2.0", id: 1, method: "tools/list" };
-    assert.equal((await post("/mcp/github", body, { origin: "https://evil.example" })).status, 403);
-    const rebound = await new Promise<number | undefined>((resolve, reject) => {
-      const req = request(
-        `${base}/mcp/github`,
-        { method: "POST", headers: { host: "evil.example", authorization: `Bearer ${TOKEN}` } },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode);
-        },
-      );
-      req.on("error", reject);
-      req.end(JSON.stringify(body));
-    });
-    assert.equal(rebound, 403);
+  it("parses litemcp /health JSON shape { pid, port, servers }", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ pid: 4242, port: 47821, servers: ["github", "control"] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    const health = await serveHealth();
+    assert.deepEqual(health, { pid: 4242, port: 47821, servers: ["github", "control"] });
   });
 
-  it("serves only read tools per provider", async () => {
-    const res = await post("/mcp/github", { jsonrpc: "2.0", id: 1, method: "tools/list" });
-    const { result } = (await res.json()) as { result: { tools: { name: string }[] } };
-    const names = result.tools.map((t) => t.name);
-    const reads = github.tools.filter((t) => t.tier === "read").map((t) => t.name);
-    assert.deepEqual(names.sort(), reads.sort());
+  it("returns undefined from serveHealth on malformed or failing /health responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })),
+    );
+    assert.equal(await serveHealth(), undefined);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 503 })),
+    );
+    assert.equal(await serveHealth(), undefined);
   });
 
-  it("refuses write tools on the read server", async () => {
-    const write = github.tools.find((t) => t.tier === "write");
-    const res = await post("/mcp/github", {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: { name: write?.name, arguments: {} },
-    });
-    const { result } = (await res.json()) as { result: { isError: boolean } };
-    assert.equal(result.isError, true);
-  });
-
-  it("answers batches, accepts notifications and 404s unknown servers", async () => {
-    const batch = await post("/mcp/control", [
-      { jsonrpc: "2.0", id: 1, method: "ping" },
-      { jsonrpc: "2.0", method: "notifications/initialized" },
+  it("resolves bearer token from env and builds litemcp serve command args", () => {
+    process.env[SERVE_TOKEN_ENV] = "  env-secret-token  ";
+    assert.equal(serveToken(), "env-secret-token");
+    assert.deepEqual(serveCommandArgs("/suite/root", "/ops/serve.token"), [
+      "serve",
+      "--config",
+      "/suite/root",
+      "--token-env",
+      SERVE_TOKEN_ENV,
+      "--token-file",
+      "/ops/serve.token",
     ]);
-    assert.equal(((await batch.json()) as unknown[]).length, 1);
-    const note = await post("/mcp/control", {
-      jsonrpc: "2.0",
-      method: "notifications/initialized",
-    });
-    assert.equal(note.status, 202);
-    assert.equal((await post("/mcp/nope", { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
-  });
-
-  it("shuts down only with the token", async () => {
-    assert.equal((await post("/shutdown", {}, { authorization: "" })).status, 401);
-    assert.equal((await post("/shutdown", {})).status, 200);
-    assert.equal(shutdowns, 1);
   });
 });

@@ -1,0 +1,6 @@
+[
+  { "name": "label rejects relative path", "server": "read", "tool": "fs_label", "arguments": { "path": "relative/dir", "label": "root" }, "expectError": "invalid format" },
+  { "name": "label rejects parent traversal", "server": "read", "tool": "fs_label", "arguments": { "path": "/tmp/../etc", "label": "root" }, "expectError": "must not contain '..'" },
+  { "name": "scan rejects parent traversal", "server": "read", "tool": "fs_scan", "arguments": { "paths": ["/tmp/../etc"] }, "expectError": "must not contain '..'" },
+  { "name": "search rejects unknown arguments", "server": "read", "tool": "fs_search", "arguments": { "query": "app", "extra": true }, "expectError": "is not allowed" }
+]

@@ -75,8 +75,15 @@ export function validate(schema: JsonSchema, input: unknown, path = "input"): Va
     }
     for (const key of Object.keys(source)) {
       if (props[key]) continue;
-      if (schema.additionalProperties === false) errors.push(`${path}.${key} is not allowed`);
-      else out[key] = source[key];
+      if (schema.additionalProperties === false) {
+        errors.push(`${path}.${key} is not allowed`);
+      } else if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
+        const r = validate(schema.additionalProperties, source[key], `${path}.${key}`);
+        errors.push(...r.errors);
+        if (r.value !== undefined) out[key] = r.value;
+      } else {
+        out[key] = source[key];
+      }
     }
     value = out;
   }

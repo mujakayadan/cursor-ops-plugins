@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "vitest";
 import { evaluateShell } from "../packages/core/policy.ts";
-import type { HookPayload } from "../packages/core/types.ts";
+import type { CanonicalHookInput } from "../packages/core/types.ts";
 import scaffold, {
   buildAnswers,
   CATALOG,
@@ -116,8 +116,12 @@ describe("scaffold parseAnswers", () => {
 
 describe("scaffold project-aware shell rules", () => {
   const fixture = (name: string) => join(REPO_ROOT, "evals", "fixtures", "projects", name);
-  const decide = (command: string, payload: HookPayload) =>
-    evaluateShell(command, scaffold.shellRules ?? [], payload).permission;
+  const decide = (command: string, payload: Partial<CanonicalHookInput>) =>
+    evaluateShell(command, scaffold.shellRules ?? [], {
+      harness: "canonical",
+      event: "beforeShell",
+      ...payload,
+    }).permission;
 
   it("applies rules only inside matching projects", () => {
     assert.equal(decide("pip install x", { cwd: fixture("uv-app") }), "deny");

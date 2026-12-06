@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
+import { resolveBinary } from "../packages/core/cli.ts";
 import { opsHome } from "../packages/core/config.ts";
 import {
-  gitHead,
   SERVE_ORIGIN,
+  SERVE_TOKEN_ENV,
   type ServeHealth,
   serveHealth,
   serveToken,
+  serveTokenPath,
 } from "../packages/core/suite.ts";
 import { REPO_ROOT } from "./lib.ts";
 
@@ -15,6 +17,18 @@ const MAX_LOG = 1_000_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const serveLogPath = () => join(opsHome(), "serve.log");
+
+export function serveCommandArgs(configDir = REPO_ROOT, tokenFile = serveTokenPath()): string[] {
+  return [
+    "serve",
+    "--config",
+    configDir,
+    "--token-env",
+    SERVE_TOKEN_ENV,
+    "--token-file",
+    tokenFile,
+  ];
+}
 
 async function waitFor(up: boolean, timeoutMs: number): Promise<ServeHealth | undefined> {
   const deadline = Date.now() + timeoutMs;
@@ -39,22 +53,31 @@ export async function stopServer(timeoutMs = 3000): Promise<boolean> {
   return !(await serveHealth());
 }
 
-/** Start the shared read server in the background, replacing one that serves another commit. */
+/** Start the shared `litemcp serve` read hub in the background if it is not already healthy. */
 export async function ensureServer(timeoutMs = 6000): Promise<ServeHealth | undefined> {
-  const { head } = gitHead(REPO_ROOT);
   const health = await serveHealth();
-  if (health && health.head === head) return health;
-  if (health && !(await stopServer())) return undefined;
+  if (health) return health;
+
+  let bin: ReturnType<typeof resolveBinary>;
+  try {
+    bin = resolveBinary("litemcp");
+  } catch {
+    return undefined;
+  }
+
   mkdirSync(opsHome(), { recursive: true });
   const log = serveLogPath();
   if (existsSync(log) && statSync(log).size > MAX_LOG) truncateSync(log);
   const fd = openSync(log, "a");
-  spawn(process.execPath, [join(REPO_ROOT, "scripts", "serve.ts")], {
-    cwd: opsHome(),
-    detached: true,
-    windowsHide: true,
-    stdio: ["ignore", fd, fd],
-  }).unref();
-  closeSync(fd);
+  try {
+    spawn(bin.command, [...bin.prefixArgs, ...serveCommandArgs()], {
+      cwd: REPO_ROOT,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", fd, fd],
+    }).unref();
+  } finally {
+    closeSync(fd);
+  }
   return waitFor(true, timeoutMs);
 }

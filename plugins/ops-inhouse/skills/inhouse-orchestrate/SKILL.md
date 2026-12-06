@@ -1,7 +1,7 @@
 ---
 name: inhouse-orchestrate
 description: >-
-  Orchestrates Inhouse legal work from Cursor via ops-inhouse (threads, messages,
+  Orchestrates Inhouse legal work via ops-inhouse (threads, messages,
   replies, document library, uploads) and optional Outlook drafts with Graph. Use
   when the user asks to run Inhouse here, draft or pull letters, upload evidence,
   answer Inhouse questions, wait for Inhouse, attach files to Outlook, or to fix
@@ -24,11 +24,11 @@ This conversation is **not** confidential or privileged. Prefer Inhouse for lega
 3. **MCP only.** Use ops-inhouse and ops-msgraph. Forbidden: computer-use, desktop Outlook UI, or browser automation of Inhouse/Outlook when the MCP tools exist (or should exist after enable + reload).
 4. **Same thread.** Prefer one matter thread; do not open parallel chats for the same ask. Follow-ups are `inhouse_thread_reply` in that thread, not a new draft request.
 5. **Answer before escalating.** Search local folders the user named, staged evidence, `msgraph_mail_list` / `msgraph_mail_get`, and existing Inhouse threads/library. Escalate to the user once with remaining gaps only.
-6. **Preflight or stop.** Confirm `inhouse_status` / `inhouse_whoami` and Graph (`msgraph_whoami`). If plugins are missing, tell the user to enable them and fully quit/reopen Cursor — do not fall back to computer-use.
+6. **Preflight or stop.** Confirm `inhouse_status` / `inhouse_whoami` and Graph (`msgraph_whoami`). If plugins are missing, tell the user to enable them, recompile if needed, and restart their harness — do not fall back to computer-use.
 
 ## Setup
 
-Follow `inhouse-setup` (`node plugins/ops-inhouse/login.ts` from the suite checkout, then quit/reopen Cursor). Call `inhouse_status` / `inhouse_whoami`. Never ask for a token in chat.
+Follow `inhouse-setup` (`node plugins/ops-inhouse/login.ts` from the suite checkout, then quit/reopen your harness). Call `inhouse_status` / `inhouse_whoami`. Never ask for a token in chat.
 
 The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer ops-inhouse when its tools are loaded; use the connector only for flows the HTTP/websocket client does not cover. Connector chats expose **Documents** via `get_document`, not chat bubbles.
 

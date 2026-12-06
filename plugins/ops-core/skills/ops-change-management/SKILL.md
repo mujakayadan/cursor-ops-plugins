@@ -39,7 +39,7 @@ Wait for an explicit "yes" to the plan. A request like "fix prod" is not approva
 | PR merge | confirm checks green with `github_pr_checks` |
 
 ## 5. Apply
-Call the write tool. Cursor asks the user to approve; privileged tools additionally need `confirm` exactly as the tool schema describes. One change at a time.
+Call the write tool. The user approves the call (or on Guided harnesses, wait for explicit confirmation first); privileged tools additionally need `confirm` exactly as the tool schema describes. One change at a time.
 
 ## 6. Verify
 Re-run the read tools from step 1 and compare. For deploys, check status and logs until healthy or clearly failed. If verification fails, propose the rollback from step 2. Don't apply it silently.

@@ -8,19 +8,21 @@ const MODEL = "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,80}$";
 const tools = [
   tool({
     name: "models_account",
-    title: "Cursor plan and models",
+    title: "Account plan and models",
     tier: "read",
     description:
-      "The signed-in Cursor plan, how much of the included model pool is left, and which models the Cursor CLI lists. Included models (Grok 4.7, Grok 4.6, Grok 4.5, Composer 2.5) draw from the subscription pool. Third-party models spend prepaid credit. When the CLI is not installed the plan is unknown and routing stays on included models at medium effort.",
+      'The signed-in Cursor plan, how much of the included model pool is left, and which models the Cursor CLI lists. Outside Cursor (Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, Copilot) or when the Cursor CLI is absent, returns `cli: null` and `plan: "unknown"` gracefully with `ready: true` so routing falls back to medium-effort defaults without error.',
     run: async () => {
       const account = await loadAccount(true);
       return {
         ...account,
+        ready: true,
         ...(account.cli
           ? {}
           : {
+              note: "Cursor CLI (`agent`) is not installed. Outside Cursor, manage models in your active harness; `models_route` falls back to medium-effort included defaults without failing.",
               install:
-                "Install the Cursor CLI from https://cursor.com/docs/cli/installation and run `agent login` in a terminal. Do not pipe the install script.",
+                "If using Cursor, install the Cursor CLI from https://cursor.com/docs/cli/installation and run `agent login` in a terminal. Do not pipe the install script.",
             }),
       };
     },
@@ -55,7 +57,7 @@ const provider: Provider = {
   bin: "node",
   onboarding: { status: "models_account", skill: "model-routing" },
   instructions: {
-    read: "Reads the Cursor plan and included-usage headroom from the Cursor CLI, and chooses a model and effort per task. Included Cursor models are the default. Third-party models are chosen only when the account lists them and the user named one.",
+    read: "Reads the Cursor plan and included-usage headroom from the Cursor CLI when available, and chooses a model and effort per task. Outside Cursor (Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, Copilot), degrades gracefully to unknown plan / medium-effort defaults without error.",
     write: "No write tools.",
   },
   tools,

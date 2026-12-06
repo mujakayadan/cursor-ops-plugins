@@ -1,22 +1,26 @@
 [
   {
     "name": "package vetting is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-oss-read",
-      "tool_name": "oss_package",
-      "tool_input": "{\"system\":\"npm\",\"name\":\"react\"}"
+      "mcpServer": "ops-oss-read",
+      "mcpTool": "oss_package",
+      "toolInput": "{\"system\":\"npm\",\"name\":\"react\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "repository vetting is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-oss-read",
-      "tool_name": "oss_project",
-      "tool_input": "{\"project\":\"github.com/facebook/react\"}"
+      "mcpServer": "ops-oss-read",
+      "mcpTool": "oss_project",
+      "toolInput": "{\"project\":\"github.com/facebook/react\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   }
 ]

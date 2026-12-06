@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Documentation stays exactly in step with the code; update docs in the same change as the code they describe.
-alwaysApply: true
 ---
 
 <!-- Generated from templates/_shared/standards/docs-current.md by scripts/sync-standards.ts. -->

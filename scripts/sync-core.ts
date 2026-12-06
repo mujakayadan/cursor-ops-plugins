@@ -7,8 +7,8 @@ import type { Provider } from "../packages/core/types.ts";
 import { CORE_DIR, listPlugins, PLUGINS_DIR, providerPlugins } from "./lib.ts";
 
 /**
- * Read tier on the shared loopback server; write tier on stdio so only Cursor, behind its hooks,
- * reaches it. Providers without write tools get no write server.
+ * Read tier on the shared loopback server (litemcp serve); write tier on stdio behind harness hooks.
+ * Providers without write tools get no write server.
  */
 function mcpJson(id: string, writes: boolean): string {
   const servers = {
@@ -20,7 +20,7 @@ function mcpJson(id: string, writes: boolean): string {
       ? {
           [`ops-${id}-write`]: {
             command: "node",
-            args: ["${CURSOR_PLUGIN_ROOT}/lib/core/run-mcp.ts", "--tier", "write"],
+            args: ["${PLUGIN_ROOT}/lib/core/run-mcp.ts", "--tier", "write"],
           },
         }
       : {}),

@@ -22,7 +22,7 @@ Skip REA for ordinary analysis of a complete source repository already open in t
 
 ## How
 
-1. Confirm the `rea` MCP server is connected (Settings → MCP). If it is missing, enable the Ops: REA plugin and restart Cursor.
+1. Confirm the `rea` MCP server is connected in your harness. If it is missing, enable `ops-rea`, recompile your harness bundle (`litemcp compile` or `ops install --to <harness>`), and restart your harness session.
 2. Call the REA tools this session exposes. Prefer the server’s schemas over inventing CLI flags.
 3. For native engines or doctor failures, follow upstream REA setup (`npx rea-agents@latest doctor` / docs). This suite does not install Ghidra, IDA or similar.
 

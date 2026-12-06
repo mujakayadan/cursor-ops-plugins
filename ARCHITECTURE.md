@@ -27,7 +27,7 @@
 
 - Hosting cloud SaaS control planes, centralized multi-tenant secret vaults, or shared remote MCP infrastructure.
 - Bundling third-party runtime npm packages inside `src/` or `packages/core/` (zero runtime dependencies; `devDependencies` exact-pinned).
-- Maintaining internal `.cursor-plugin/` legacy manifests, duplicate standalone HTTP servers (`scripts/serve.ts`), or harness-specific `workspaceOpen` symlink scripts.
+- Maintaining harness-specific source manifests, duplicate standalone HTTP servers, or single-editor session loaders.
 
 ### Constraints
 
@@ -39,7 +39,7 @@
 
 | Metric | Target | Measured by |
 | --- | --- | --- |
-| Canonical format compliance | 24 of 24 plugins pass `.litemcp/` validation + `litemcp inspect` with 0 legacy `.cursor-plugin/` files | `scripts/validate.ts` and `litemcp inspect` |
+| Canonical format compliance | 24 of 24 plugins pass `.litemcp/` validation + `litemcp inspect` | `scripts/validate.ts` and `litemcp inspect` |
 | Shared read hub memory footprint | 1 shared HTTP process serving all 18 provider read tiers across all open harnesses | `litemcp doctor --probe-url` and process inspection |
 | Security & contract verification | 100% pass across Biome, `tsc`, Vitest, policy/contract evals, and Copier templates | `pnpm run ci` and `pnpm run templates:test` |
 | Cross-harness compile parity | Clean bundles emitted for all 7 harnesses with documented capability guarantees | Cross-harness `litemcp compile` verification in CI |
@@ -143,7 +143,7 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | Canonical Plugin Suite | 24 modular plugins (`.litemcp/plugin.json`, `mcp.json`, `hooks.json`, `rules/*.md`, `skills/`, `agents/`) | JSON, Markdown, Node `>= 24` TypeScript | Consumed by `litemcp inspect` / `compile` | `.litemcp/suite.json`, `plugins/` |
 | Shared Core & Guardrails | Schema validator, CLI runner, redactor, scoped MCP factory, security/git/secret regex engine | Native Node ESM TypeScript (zero deps) | `CanonicalHookInput` / `CanonicalHookResult`, MCP stdio/HTTP handlers | `packages/core/`, `plugins/ops-core/` |
-| In-Process Read Hub Module | Mounts all 18 provider `read` tiers for `litemcp serve` in one Node process | TypeScript module loaded by `litemcp serve` | Exports `Record<string, RpcHandler>` (`/mcp/<provider>`) | `scripts/hub.ts` (planned) |
+| In-Process Read Hub Module | Mounts all 18 provider `read` tiers for `litemcp serve` in one Node process | TypeScript module loaded by `litemcp serve` | Exports `Record<string, RpcHandler>` (`/mcp/<provider>`) | `scripts/hub.ts` |
 | Per-Harness Write MCPs | Executes user-approved mutations and typed privileged actions behind harness `beforeMcp` hooks | Local `stdio` Node script | MCP JSON-RPC over stdin/stdout | `packages/core/run-mcp.ts`, `plugins/*/provider.ts` |
 | Copier Templates | Generates typed Python, Next.js TypeScript, and Java repos matching GitOps standards | Copier Jinja templates + GitHub workflows | `scaffold_create`, `copier copy/update` | `copier.yml`, `templates/` |
 
@@ -157,8 +157,8 @@ flowchart TB
 | --- | --- | --- | --- |
 | **Cursor** | `litemcp compile ~/code/tickit --to cursor --out ~/.cursor/plugins/local --bridge-self --multiplex` | Full (`ops-core` guards + `stop` reviewers) | Direct HTTP to `127.0.0.1:47821/mcp/<p>` (`${env:OPS_MCP_TOKEN}`) |
 | **Antigravity** | `litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --bridge-self --multiplex --stdio-env-proxy --token-file ~/.ops/serve.token` | Full (`ops-core` guards + `stop` reviewers) | `litemcp mcp-proxy --autostart` -> `127.0.0.1:47821/mcp/<p>` |
-| **Claude Code** | `litemcp compile ~/code/tickit --to claude-code --out ~/.claude/plugins/tickit --multiplex` | Full (`ops-core` guards + `stop` reviewers) | Loopback HTTP / `mcp-proxy` |
-| **Gemini CLI** | `litemcp compile ~/code/tickit --to gemini-cli --out ~/.gemini/extensions/tickit` | Full (`BeforeTool` / `AfterTool` bridges) | Loopback HTTP / `mcp-proxy` |
+| **Claude Code** | `litemcp compile ~/code/tickit --to claude-code --out ~/.claude/plugins/tickit --bridge-self` | Full (`ops-core` guards + `stop` reviewers) | Loopback HTTP / `mcp-proxy` |
+| **Gemini CLI** | `litemcp compile ~/code/tickit --to gemini-cli --out ~/.gemini/extensions/tickit --bridge-self` | Full (`BeforeTool` / `AfterTool` bridges) | Loopback HTTP / `mcp-proxy` |
 | **Codex** | `litemcp compile ~/code/tickit --to codex --out ~/.codex/tickit` | Guided only (MCP + `AGENTS.md` + skills; no hooks) | Direct HTTP (`bearer_token_env_var`) + stdio writes |
 | **OpenCode** | `litemcp compile ~/code/tickit --to opencode --out ~/.config/opencode/tickit` | Guided only (MCP + `AGENTS.md` + skills; no hooks) | Remote `{env:OPS_MCP_TOKEN}` + stdio writes |
 | **Copilot** | `litemcp compile ~/code/tickit --to copilot --out ~/.github/tickit` | Guided only (MCP + instructions + skills; no hooks) | Loopback HTTP / stdio writes |
@@ -359,9 +359,9 @@ erDiagram
 
 | Risk | Likelihood | Impact | Mitigation | Owner |
 | --- | --- | --- | --- | --- |
-| Coordinated breaking transition across `litemcp` and `tickit` manifests | Medium | High | Deliver `litemcp` `M5`–`M6` first with contract tests before deleting `.cursor-plugin/` files in `tickit` | Maintainer |
+| Coordinated schema contract across `litemcp` and `tickit` manifests | Medium | High | Validate `.litemcp/` suite & plugin contracts in `pnpm run ci` and 7-harness `litemcp compile` smoke checks | Maintainer |
 | Non-hook harnesses bypass `ops-core` shell rules | Medium | Medium | Enforce strict validation, scope allowlists, and `confirm` inside server handlers plus prominent README matrix | Maintainer |
-| Existing local repos `.copier-answers.yml` still reference old repo URL after rename | Low | Low | Update maintainer's local repos' `_src_path` / git remotes via migration checklist (`T-013`) | Maintainer |
+| Template source drift in generated `.copier-answers.yml` files | Low | Low | Point `_src_path` at `https://github.com/mujakayadan/tickit.git` before running `copier update` | Maintainer |
 | Upstream harness manifest format drift | Medium | Medium | Delegate all target compilation exclusively to tested `litemcp` adapters (`src/adapters/*.ts`) | Maintainer |
 
 ## 19. Glossary

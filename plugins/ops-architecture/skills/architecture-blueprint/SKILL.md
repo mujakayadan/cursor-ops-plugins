@@ -101,7 +101,7 @@ Record what later work on this project needs to recall in one `memory_remember` 
 ## 7. Sync the plan to GitHub issues
 
 When the repository exists on GitHub, sync after the user approves the plan:
-1. Ask whether to add the issues to a GitHub Project board. If so, get its owner and number, and have the user run `gh auth refresh -s project` in Cursor's terminal when the token lacks the `project` scope.
+1. Ask whether to add the issues to a GitHub Project board. If so, get its owner and number, and have the user run `gh auth refresh -s project` in their terminal when the token lacks the `project` scope.
 2. Call `github_issues_import` (ops-github, one approval per call) with:
    - `milestones`: each `M` row as a milestone titled like `M1 Foundation`, with its target date as `dueOn`.
    - `issues`: every task first, then every epic. Up to 50 per call; split by epic when more.

@@ -1,22 +1,30 @@
 {
   "version": 1,
   "hooks": {
-    "sessionStart": [{ "command": "node ./hooks/session.ts sessionStart", "timeout": 10 }],
-    "beforeSubmitPrompt": [
-      { "command": "node ./hooks/harvest.ts beforeSubmitPrompt", "timeout": 10 }
-    ],
-    "beforeMCPExecution": [
+    "sessionStart": [
       {
-        "command": "node ./lib/core/run-guard.ts beforeMCPExecution",
+        "command": "node ./hooks/session.ts sessionStart",
+        "timeout": 10
+      }
+    ],
+    "beforePrompt": [
+      {
+        "command": "node ./hooks/harvest.ts beforePrompt",
+        "timeout": 10
+      }
+    ],
+    "beforeMcp": [
+      {
+        "command": "node ./lib/core/run-guard.ts beforeMcp",
         "timeout": 10,
         "failClosed": true
       }
     ],
     "stop": [
       {
-        "command": "node -e \"import(require('node:url').pathToFileURL(process.env.CURSOR_PLUGIN_ROOT+'/hooks/harvest.ts').href)\"",
+        "command": "node ./hooks/harvest.ts stop",
         "timeout": 10,
-        "loop_limit": 5
+        "loopLimit": 5
       }
     ]
   }

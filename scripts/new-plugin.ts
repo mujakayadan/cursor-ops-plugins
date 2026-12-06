@@ -22,7 +22,7 @@ const suiteVersion = (
 ).version;
 
 const files: Record<string, string> = {
-  ".cursor-plugin/plugin.json": JSON.stringify(
+  ".litemcp/plugin.json": JSON.stringify(
     {
       name,
       displayName: `Ops: ${displayName}`,
@@ -40,18 +40,18 @@ const files: Record<string, string> = {
     {
       version: 1,
       hooks: {
-        beforeMCPExecution: [
+        beforeMcp: [
           {
-            command: "node ./lib/core/run-guard.ts beforeMCPExecution",
-            timeout: 10,
+            command: "node ./lib/core/run-guard.ts beforeMcp",
+            timeoutSec: 10,
             failClosed: true,
           },
         ],
-        beforeShellExecution: [
+        beforeShell: [
           {
-            command: "node ./lib/core/run-guard.ts beforeShellExecution",
-            matcher: `\\b${bin}(\\.exe|\\.cmd)?\\s`,
-            timeout: 10,
+            command: "node ./lib/core/run-guard.ts beforeShell",
+            commandMatcher: `\\b${bin}(\\.exe|\\.cmd)?\\s`,
+            timeoutSec: 10,
             failClosed: true,
           },
         ],
@@ -108,9 +108,9 @@ export default provider;
     [
       {
         name: "read tool allowed",
-        event: "beforeMCPExecution",
-        input: { mcp_server_name: `ops-${id}-read`, tool_name: `${id}_whoami`, tool_input: "{}" },
-        expect: { permission: "allow" },
+        event: "beforeMcp",
+        input: { mcpServer: `ops-${id}-read`, mcpTool: `${id}_whoami`, toolInput: {} },
+        expect: { decision: "allow" },
       },
     ],
     null,
@@ -124,12 +124,12 @@ for (const [rel, content] of Object.entries(files)) {
   writeFileSync(path, `${content}\n`);
 }
 
-const marketPath = join(REPO_ROOT, ".cursor-plugin", "marketplace.json");
-const market = JSON.parse(readFileSync(marketPath, "utf8")) as {
-  plugins: { name: string; source: string }[];
+const suitePath = join(REPO_ROOT, ".litemcp", "suite.json");
+const suite = JSON.parse(readFileSync(suitePath, "utf8")) as {
+  plugins: { name?: string; source: string }[];
 };
-market.plugins.push({ name, source: `./plugins/${name}` });
-writeFileSync(marketPath, `${JSON.stringify(market, null, 2)}\n`);
+suite.plugins.push({ name, source: `./plugins/${name}` });
+writeFileSync(suitePath, `${JSON.stringify(suite, null, 2)}\n`);
 
 console.log(
   `Created plugins/${name}. Next: edit provider.ts (tools, setup recipes with pnpm/winget/brew, onboarding sign-in), add it to the providers list in test/providers.test.ts, add skills/, then run \`pnpm run sync && pnpm run ci\` (sync also writes mcp.json).`,

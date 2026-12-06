@@ -1,93 +1,194 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import {
-  cursorHome,
-  LOADER_SCRIPT,
-  loaderCommand,
-  readUserHooks,
-  SERVE_TOKEN_ENV,
-  serveTokenPath,
-  userHooksPath,
-} from "../packages/core/suite.ts";
-import { PLUGINS_DIR, REPO_ROOT } from "./lib.ts";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { resolveBinary } from "../packages/core/cli.ts";
+import { opsHome } from "../packages/core/config.ts";
+import { SERVE_TOKEN_ENV, serveTokenPath } from "../packages/core/suite.ts";
+import { REPO_ROOT } from "./lib.ts";
 import { stopServer } from "./serve-client.ts";
 
-const uninstall = process.argv.includes("--uninstall");
-const opsHome = process.env.OPS_HOME || join(homedir(), ".ops");
-const command = `node "${join(REPO_ROOT, "scripts", LOADER_SCRIPT).replaceAll("\\", "/")}"`;
+export type HarnessTarget =
+  | "cursor"
+  | "antigravity"
+  | "claude-code"
+  | "gemini-cli"
+  | "codex"
+  | "opencode"
+  | "copilot";
 
-const hooks = readUserHooks();
-const others = (hooks.hooks.workspaceOpen ?? []).filter((h) => !h.command.includes(LOADER_SCRIPT));
-const before = loaderCommand(hooks);
-hooks.hooks.workspaceOpen = uninstall ? others : [...others, { command, timeout: 10 }];
-if (hooks.hooks.workspaceOpen.length === 0) delete hooks.hooks.workspaceOpen;
-mkdirSync(cursorHome(), { recursive: true });
-writeFileSync(userHooksPath(), `${JSON.stringify(hooks, null, 2)}\n`);
-if (uninstall) console.log(`removed the suite loader from ${userHooksPath()}`);
-else
-  console.log(`${before === command ? "ok  " : "set "} workspaceOpen loader in ${userHooksPath()}`);
+export const HARNESS_TARGETS: readonly HarnessTarget[] = [
+  "cursor",
+  "antigravity",
+  "claude-code",
+  "gemini-cli",
+  "codex",
+  "opencode",
+  "copilot",
+];
 
-// Cursor skips links in plugins/local that point outside it, and a followed link would load a
-// plugin twice next to the loader, so the suite keeps none there.
-const localDir = join(cursorHome(), "plugins", "local");
-if (existsSync(localDir)) {
-  const suiteRoot = resolve(PLUGINS_DIR).toLowerCase();
-  for (const name of readdirSync(localDir)) {
-    const link = join(localDir, name);
-    if (!lstatSync(link).isSymbolicLink()) continue;
-    if (!resolve(localDir, readlinkSync(link)).toLowerCase().startsWith(suiteRoot)) continue;
-    rmSync(link, { recursive: false, force: true });
-    console.log(`removed link ${link}`);
+export function defaultHarnessOutDir(target: HarnessTarget, home = homedir()): string {
+  switch (target) {
+    case "cursor":
+      return join(home, ".cursor", "plugins", "local");
+    case "antigravity":
+      return join(home, ".gemini", "config", "plugins");
+    case "claude-code":
+      return join(home, ".claude", "plugins", "tickit");
+    case "gemini-cli":
+      return join(home, ".gemini", "extensions", "tickit");
+    case "codex":
+      return join(home, ".codex", "tickit");
+    case "opencode":
+      return join(home, ".config", "opencode", "tickit");
+    case "copilot":
+      return join(home, ".github", "tickit");
+    default: {
+      const exhaustive: never = target;
+      throw new Error(`Unsupported harness target: ${String(exhaustive)}`);
+    }
   }
 }
 
-const binDir = join(opsHome, "bin");
-const opsScript = join(REPO_ROOT, "scripts", "ops.ts");
-const launchers: Record<string, string> = {
-  "ops.cmd": `@echo off\r\nnode "${opsScript}" %*\r\n`,
-  ops: `#!/bin/sh\nexec node "${opsScript.replaceAll("\\", "/")}" "$@"\n`,
-};
-if (uninstall) {
-  for (const name of Object.keys(launchers)) rmSync(join(binDir, name), { force: true });
-} else {
-  mkdirSync(binDir, { recursive: true });
-  for (const [name, content] of Object.entries(launchers)) {
-    writeFileSync(join(binDir, name), content, { mode: 0o755 });
+export function compileArgsFor(
+  target: HarnessTarget,
+  sourceDir = REPO_ROOT,
+  outDir = defaultHarnessOutDir(target),
+  tokenFile = serveTokenPath(),
+): string[] {
+  const args = ["compile", sourceDir, "--to", target, "--out", outDir];
+  switch (target) {
+    case "cursor":
+      args.push("--bridge-self", "--multiplex");
+      break;
+    case "antigravity":
+      args.push("--bridge-self", "--multiplex", "--stdio-env-proxy", "--token-file", tokenFile);
+      break;
+    case "claude-code":
+      args.push("--multiplex");
+      break;
+    case "gemini-cli":
+    case "codex":
+    case "opencode":
+    case "copilot":
+      break;
+    default: {
+      const exhaustive: never = target;
+      throw new Error(`Unsupported harness target: ${String(exhaustive)}`);
+    }
   }
+  return args;
 }
-console.log(`${uninstall ? "removed" : "wrote  "} the ops command in ${binDir}`);
 
-// The read server's bearer token: a random local secret, never a provider credential.
-const tokenFile = serveTokenPath();
-if (uninstall) {
-  await stopServer();
-  rmSync(tokenFile, { force: true });
-} else if (!existsSync(tokenFile)) {
-  mkdirSync(opsHome, { recursive: true });
-  writeFileSync(tokenFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
-  console.log(`created the read server token in ${tokenFile}`);
+const USAGE = `Usage: ops install [--uninstall] [--no-user-env] [--to <harness>] [--out <dir>]
+
+Sets up ~/.ops/ (bin launchers, serve.token, config.json) and optionally compiles
+tickit bundles via \`litemcp compile\` for one or more target harnesses:
+  ${HARNESS_TARGETS.join(", ")}`;
+
+interface ParsedInstallArgs {
+  uninstall: boolean;
+  manageUserEnv: boolean;
+  targets: HarnessTarget[];
+  outDir: string | undefined;
+  help: boolean;
 }
-const token = uninstall ? "" : readFileSync(tokenFile, "utf8").trim();
 
-const manageUserEnv = !process.argv.includes("--no-user-env");
-if (manageUserEnv && process.platform === "win32") {
-  // Edits the raw PATH value so %VAR% entries survive; SetEnvironmentVariable broadcasts the change.
-  // The token travels in the child's environment, not on its command line.
-  const script = `
+function parseArgs(argv: string[]): ParsedInstallArgs {
+  let uninstall = false;
+  let manageUserEnv = true;
+  const targets: HarnessTarget[] = [];
+  let outDir: string | undefined;
+  let help = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--uninstall") {
+      uninstall = true;
+    } else if (arg === "--no-user-env") {
+      manageUserEnv = false;
+    } else if (arg === "--to") {
+      const raw = argv[i + 1];
+      if (!raw) throw new Error("--to requires a harness target");
+      i += 1;
+      for (const item of raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)) {
+        if (!HARNESS_TARGETS.includes(item as HarnessTarget)) {
+          throw new Error(`Unknown harness "${item}". Expected: ${HARNESS_TARGETS.join(", ")}`);
+        }
+        targets.push(item as HarnessTarget);
+      }
+    } else if (arg === "--out") {
+      const raw = argv[i + 1];
+      if (!raw) throw new Error("--out requires a directory");
+      i += 1;
+      outDir = raw;
+    } else {
+      throw new Error(`Unknown option "${arg}"`);
+    }
+  }
+
+  if (outDir && targets.length !== 1) {
+    throw new Error("--out requires exactly one --to <harness>");
+  }
+
+  return { uninstall, manageUserEnv, targets: [...new Set(targets)], outDir, help };
+}
+
+async function main(): Promise<void> {
+  let parsed: ParsedInstallArgs;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`${err instanceof Error ? err.message : String(err)}\n\n${USAGE}`);
+    process.exit(64);
+  }
+  if (parsed.help) {
+    console.log(USAGE);
+    return;
+  }
+
+  const { uninstall, manageUserEnv, targets, outDir } = parsed;
+  const home = opsHome();
+  const binDir = join(home, "bin");
+  const opsScript = join(REPO_ROOT, "scripts", "ops.ts");
+  const launchers: Record<string, string> = {
+    "ops.cmd": `@echo off\r\nnode "${opsScript}" %*\r\n`,
+    ops: `#!/bin/sh\nexec node "${opsScript.replaceAll("\\", "/")}" "$@"\n`,
+  };
+  if (uninstall) {
+    for (const name of Object.keys(launchers)) rmSync(join(binDir, name), { force: true });
+  } else {
+    mkdirSync(binDir, { recursive: true });
+    for (const [name, content] of Object.entries(launchers)) {
+      writeFileSync(join(binDir, name), content, { mode: 0o755 });
+    }
+  }
+  console.log(`${uninstall ? "removed" : "wrote  "} the ops command in ${binDir}`);
+
+  // The read hub's bearer token: a random local secret, never a provider credential.
+  const tokenFile = serveTokenPath();
+  if (uninstall) {
+    await stopServer();
+    rmSync(tokenFile, { force: true });
+  } else if (!existsSync(tokenFile)) {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(tokenFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
+    console.log(`created the read hub token in ${tokenFile}`);
+  }
+  const token = uninstall ? "" : readFileSync(tokenFile, "utf8").trim();
+
+  if (manageUserEnv && process.platform === "win32") {
+    // Edits the raw PATH value so %VAR% entries survive; SetEnvironmentVariable broadcasts the change.
+    // The token travels in the child's environment, not on its command line.
+    const script = `
 $dir = '${binDir.replaceAll("'", "''")}'
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -105,45 +206,61 @@ if ([Environment]::GetEnvironmentVariable('${SERVE_TOKEN_ENV}', 'User') -ne $tok
 } else {
   [Environment]::SetEnvironmentVariable('OPS_ENV_REFRESH', $null, 'User')
 }`;
-  const changed = execFileSync(
-    "powershell",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", env: { ...process.env, OPS_NEW_TOKEN: token } },
-  )
-    .split(/\r?\n/)
-    .map((l) => l.trim());
-  if (changed.includes("path")) {
-    console.log(
-      `${uninstall ? "removed" : "added  "} ${binDir} ${uninstall ? "from" : "to"} your user PATH (new terminals see it)`,
-    );
+    const changed = execFileSync(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { encoding: "utf8", env: { ...process.env, OPS_NEW_TOKEN: token } },
+    )
+      .split(/\r?\n/)
+      .map((l) => l.trim());
+    if (changed.includes("path")) {
+      console.log(
+        `${uninstall ? "removed" : "added  "} ${binDir} ${uninstall ? "from" : "to"} your user PATH (new terminals see it)`,
+      );
+    }
+    if (changed.includes("token")) {
+      console.log(
+        uninstall
+          ? `removed ${SERVE_TOKEN_ENV} from your user environment`
+          : `set     ${SERVE_TOKEN_ENV} in your user environment. Restart your terminal or IDE so it inherits it.`,
+      );
+    }
+  } else if (manageUserEnv && !uninstall) {
+    console.log("add to your shell profile, then restart your terminal or IDE:");
+    if (!(process.env.PATH ?? "").split(":").includes(binDir)) {
+      console.log(`  export PATH="${binDir}:$PATH"`);
+    }
+    console.log(`  export ${SERVE_TOKEN_ENV}="$(cat ${tokenFile})"`);
   }
-  if (changed.includes("token")) {
-    console.log(
-      uninstall
-        ? `removed ${SERVE_TOKEN_ENV} from your user environment`
-        : `set     ${SERVE_TOKEN_ENV} in your user environment. Cursor reads it at startup: quit and reopen Cursor once (a window reload is not enough).`,
-    );
-  }
-} else if (manageUserEnv && !uninstall) {
-  console.log("add to your shell profile, then restart Cursor from a shell that has it:");
-  if (!(process.env.PATH ?? "").split(":").includes(binDir)) {
-    console.log(`  export PATH="${binDir}:$PATH"`);
-  }
-  console.log(`  export ${SERVE_TOKEN_ENV}="$(cat ${tokenFile})"`);
-}
 
-if (!uninstall) {
-  mkdirSync(opsHome, { recursive: true });
-  const cfg = join(opsHome, "config.json");
+  if (uninstall) return;
+
+  mkdirSync(home, { recursive: true });
+  const cfg = join(home, "config.json");
   if (!existsSync(cfg)) {
     copyFileSync(join(REPO_ROOT, "config.example.json"), cfg);
     console.log(
       `\ncreated ${cfg} from config.example.json — review credentials/scope before using write tools`,
     );
   }
-  console.log(
-    process.env[SERVE_TOKEN_ENV] === token
-      ? "\nReload Cursor (Developer: Reload Window) to load the suite in every workspace."
-      : `\nQuit and reopen Cursor so it has ${SERVE_TOKEN_ENV}; then the suite loads in every workspace.`,
-  );
+
+  if (targets.length > 0) {
+    const bin = resolveBinary("litemcp");
+    for (const target of targets) {
+      const targetOut = outDir ?? defaultHarnessOutDir(target);
+      const args = compileArgsFor(target, REPO_ROOT, targetOut, tokenFile);
+      console.log(`\n> litemcp ${args.join(" ")}`);
+      const res = spawnSync(bin.command, [...bin.prefixArgs, ...args], { stdio: "inherit" });
+      if (res.status !== 0) {
+        process.exitCode = res.status ?? 1;
+        return;
+      }
+    }
+  } else {
+    console.log(
+      `\nCompile for your harness with \`ops install --to <harness>\` (${HARNESS_TARGETS.join(", ")}) or run \`litemcp compile\` directly.`,
+    );
+  }
 }
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

@@ -49,8 +49,8 @@ Wait for `litemcp` `M5`–`M6` (`T-013`–`T-016`) release. Create root `.litemc
 
 **Acceptance criteria**
 
-- [ ] `.litemcp/suite.json` registers all 24 plugins cleanly and matches `package.json` version.
-- [ ] `litemcp inspect .` discovers every plugin with zero errors.
+- [x] `.litemcp/suite.json` registers all 24 plugins cleanly and matches `package.json` version.
+- [x] `litemcp inspect .` discovers every plugin with zero errors.
 
 ### T-002 Migrate all 24 plugin manifests to `.litemcp/plugin.json` & remove `.cursor-plugin/`
 
@@ -64,8 +64,8 @@ Convert every `plugins/<name>/.cursor-plugin/plugin.json` into `plugins/<name>/.
 
 **Acceptance criteria**
 
-- [ ] Zero `.cursor-plugin/` files remain anywhere in the repository.
-- [ ] `node scripts/validate.ts` validates all 24 `.litemcp/plugin.json` manifests cleanly.
+- [x] Zero `.cursor-plugin/` files remain anywhere in the repository.
+- [x] `node scripts/validate.ts` validates all 24 `.litemcp/plugin.json` manifests cleanly.
 
 ### T-003 Migrate all 19 `mcp.json` configs to canonical `${PLUGIN_ROOT}` and `litemcp` hub URLs
 
@@ -79,8 +79,8 @@ Update every `plugins/*/mcp.json` (`18` provider plugins + `ops-rea`) to replace
 
 **Acceptance criteria**
 
-- [ ] Zero occurrences of `CURSOR_PLUGIN_ROOT` remain in source manifests, scripts, or tests.
-- [ ] `litemcp compile . --to antigravity --stdio-env-proxy` rewrites all 18 read servers to `litemcp mcp-proxy` with zero `variables` prompts.
+- [x] Zero occurrences of `CURSOR_PLUGIN_ROOT` remain in source manifests, scripts, or tests.
+- [x] `litemcp compile . --to antigravity --stdio-env-proxy` rewrites all 18 read servers to `litemcp mcp-proxy` with zero `variables` prompts.
 
 ### T-004 Migrate all plugin hooks and `packages/core/run-guard.ts` to canonical contract
 
@@ -94,8 +94,8 @@ Rewrite `plugins/*/hooks/hooks.json` to use canonical `CanonicalHookEvent` keys 
 
 **Acceptance criteria**
 
-- [ ] Zero Cursor-specific hook event strings (`beforeShellExecution`, `beforeMCPExecution`, `beforeSubmitPrompt`) remain in `tickit` source files or evals (verified via `rg`).
-- [ ] `pnpm run sync && pnpm test && pnpm run evals` pass 100% under canonical hook fixtures (`T-004` STRIDE prompt/MCP/tamper mitigations intact).
+- [x] Zero Cursor-specific hook event strings (`beforeShellExecution`, `beforeMCPExecution`, `beforeSubmitPrompt`) remain in `tickit` source files or evals (verified via `rg`).
+- [x] `pnpm run sync && pnpm test && pnpm run evals` pass 100% under canonical hook fixtures (`T-004` STRIDE prompt/MCP/tamper mitigations intact).
 
 ### T-005 Convert `rules/*.mdc` across plugins to canonical `rules/*.md`
 
@@ -109,8 +109,8 @@ Rename every `plugins/*/rules/*.mdc` file (and `templates/_shared/standards/*.md
 
 **Acceptance criteria**
 
-- [ ] Zero `.mdc` rule files exist inside `plugins/` source trees; `scripts/sync-standards.ts --check` passes cleanly.
-- [ ] `litemcp compile . --to cursor` and `--to antigravity` emit valid harness rule files with preserved triggers and globs.
+- [x] Zero `.mdc` rule files exist inside `plugins/` source trees; `scripts/sync-standards.ts --check` passes cleanly.
+- [x] `litemcp compile . --to cursor` and `--to antigravity` emit valid harness rule files with preserved triggers and globs.
 
 ## E-02 Unified `litemcp` runtime consolidation
 
@@ -128,8 +128,8 @@ Create `scripts/hub.ts` importing all 18 provider plugins' `read`-tier MCP handl
 
 **Acceptance criteria**
 
-- [ ] `litemcp serve --config . --token-file ~/.ops/serve.token` starts 1 Node process hosting all 18 read routes at `http://127.0.0.1:47821/mcp/<provider>` and returns `200 OK` on `/health`.
-- [ ] Unit/integration tests in `test/serve.test.ts` verify all 18 read endpoints load and respond over `litemcp serve`.
+- [x] `litemcp serve --config . --token-file ~/.ops/serve.token` starts 1 Node process hosting all 18 read routes at `http://127.0.0.1:47821/mcp/<provider>` and returns `200 OK` on `/health`.
+- [x] Unit/integration tests in `test/serve.test.ts` verify all 18 read endpoints load and respond over `litemcp serve`.
 
 ### T-007 Delete `scripts/serve.ts`, `packages/core/suite.ts`, and Cursor `workspaceOpen` auto-loader
 
@@ -143,8 +143,8 @@ Remove `scripts/serve.ts`, `packages/core/suite.ts`, `scripts/workspace-plugins.
 
 **Acceptance criteria**
 
-- [ ] `scripts/serve.ts`, `packages/core/suite.ts`, and `scripts/workspace-plugins.ts` are deleted with zero dangling imports or dead tests.
-- [ ] `pnpm run check && pnpm test` pass cleanly with zero Cursor-only `workspaceOpen` copy tests remaining.
+- [x] `scripts/serve.ts`, `packages/core/suite.ts`, and `scripts/workspace-plugins.ts` are deleted with zero dangling imports or dead tests.
+- [x] `pnpm run check && pnpm test` pass cleanly with zero Cursor-only `workspaceOpen` copy tests remaining.
 
 ### T-008 Update `ops-control` & `ops-models` for multi-harness awareness
 
@@ -158,8 +158,8 @@ Audit `plugins/ops-control/`, `plugins/ops-models/`, and `plugins/ops-core/skill
 
 **Acceptance criteria**
 
-- [ ] `control_status`, `ops-models`, and `workspace-sessions` contain zero inaccurate Cursor-only runtime failures when invoked from Antigravity or Claude Code.
-- [ ] Unit tests in `test/providers.test.ts` and `test/models.test.ts` pass cleanly on Windows and Linux.
+- [x] `control_status`, `ops-models`, and `workspace-sessions` contain zero inaccurate Cursor-only runtime failures when invoked from Antigravity or Claude Code.
+- [x] Unit tests in `test/providers.test.ts` and `test/models.test.ts` pass cleanly on Windows and Linux.
 
 ### T-009 Harden server-side validation across all providers for guided harnesses
 
@@ -173,8 +173,8 @@ Audit every `write` and `privileged` tool across all 18 `plugins/*/provider.ts` 
 
 **Acceptance criteria**
 
-- [ ] Every `evals/contract.json` boundary and injection case fails cleanly inside `callTool` (`mcp-server.ts`) even when hooks are absent.
-- [ ] Security review audit (`ops-security`) finds zero unvalidated sinks or missing scope checks across providers.
+- [x] Every `evals/contract.json` boundary and injection case fails cleanly inside `callTool` (`mcp-server.ts`) even when hooks are absent.
+- [x] Security review audit (`ops-security`) finds zero unvalidated sinks or missing scope checks across providers.
 
 ## E-03 Rebrand to `tickit`, brand assets, and Copier templates
 
@@ -192,8 +192,8 @@ Rename `package.json` (`"name": "tickit"`), update `copier.yml`, `plugins/ops-sc
 
 **Acceptance criteria**
 
-- [ ] `rg "cursor-ops-plugins"` across current source/templates/docs returns zero matches outside historical `CHANGELOG.md` entries.
-- [ ] `pnpm run templates:test` builds and validates Python, TypeScript, and Java templates cleanly.
+- [x] `rg "cursor-ops-plugins"` across current source/templates/docs returns zero matches outside historical `CHANGELOG.md` entries.
+- [x] `pnpm run templates:test` builds and validates Python, TypeScript, and Java templates cleanly.
 
 ### T-011 Rewrite `README.md` with `tickit` logo, multi-harness commands, and capability matrix
 
@@ -207,8 +207,8 @@ Design the updated `README.md` header embedding `docs/assets/tickit-logo.svg`, c
 
 **Acceptance criteria**
 
-- [ ] Every install, compile, serve, and doctor command shown in `README.md` executes cleanly against `tickit`.
-- [ ] `scripts/sync-standards.ts --check` and `docs-review` verify zero stale instructions or broken file links.
+- [x] Every install, compile, serve, and doctor command shown in `README.md` executes cleanly against `tickit`.
+- [x] `scripts/sync-standards.ts --check` and `docs-review` verify zero stale instructions or broken file links.
 
 ## E-04 Cross-harness verification, repo rename, and release cut
 
@@ -226,8 +226,8 @@ Add an automated smoke test (`scripts/smoke.ts` / CI step) compiling the full ca
 
 **Acceptance criteria**
 
-- [ ] CI proves clean compilation across all 7 harnesses on both `ubuntu-latest` and `windows-latest`.
-- [ ] Zero `[ERROR]` compile diagnostics emitted for any harness target.
+- [x] CI proves clean compilation across all 7 harnesses on both `ubuntu-latest` and `windows-latest`.
+- [x] Zero `[ERROR]` compile diagnostics emitted for any harness target.
 
 ### T-013 Rename GitHub repository (`cursor-ops-plugins` -> `tickit`) & migrate local checkouts
 

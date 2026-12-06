@@ -1,5 +1,5 @@
 const TIMEOUT_MS = 20_000;
-const USER_AGENT = "ops-research (https://github.com/mujakayadan/cursor-ops-plugins)";
+const USER_AGENT = "tickit/ops-research (https://github.com/mujakayadan/tickit)";
 
 export class SourceError extends Error {
   constructor(message: string) {

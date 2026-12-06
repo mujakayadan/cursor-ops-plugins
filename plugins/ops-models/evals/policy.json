@@ -1,22 +1,26 @@
 [
   {
     "name": "model routing is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-models-read",
-      "tool_name": "models_route",
-      "tool_input": "{\"task\":\"implementation\"}"
+      "mcpServer": "ops-models-read",
+      "mcpTool": "models_route",
+      "toolInput": "{\"task\":\"implementation\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "account status is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-models-read",
-      "tool_name": "models_account",
-      "tool_input": "{}"
+      "mcpServer": "ops-models-read",
+      "mcpTool": "models_account",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   }
 ]

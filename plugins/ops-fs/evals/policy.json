@@ -1,32 +1,38 @@
 [
   {
     "name": "status is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-fs-read",
-      "tool_name": "fs_status",
-      "tool_input": "{}"
+      "mcpServer": "ops-fs-read",
+      "mcpTool": "fs_status",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "scan is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-fs-read",
-      "tool_name": "fs_scan",
-      "tool_input": "{}"
+      "mcpServer": "ops-fs-read",
+      "mcpTool": "fs_scan",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "search is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-fs-read",
-      "tool_name": "fs_search",
-      "tool_input": "{\"query\":\"litemcp\"}"
+      "mcpServer": "ops-fs-read",
+      "mcpTool": "fs_search",
+      "toolInput": "{\"query\":\"litemcp\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   }
 ]
