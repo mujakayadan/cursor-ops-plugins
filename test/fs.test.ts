@@ -196,7 +196,7 @@ describe("ops-fs scanning, labeling, and pruning", () => {
 });
 
 describe("ops-fs lazy enrichment and FTS5 search", () => {
-  it("lazily enriches package.json, pyproject.toml, and README.md and caches results", () => {
+  it("lazily enriches package.json, pyproject.toml, and README.md and caches results", async () => {
     const nodeProj = join(workspaceDir, "node-svc");
     const pyProj = join(workspaceDir, "py-svc");
     mkdirSync(nodeProj, { recursive: true });
@@ -224,11 +224,11 @@ describe("ops-fs lazy enrichment and FTS5 search", () => {
       setLabel(db, workspaceDir, "root");
       scanTree(db);
 
-      const enriched = enrichPending(db, { limit: 10 });
+      const enriched = await enrichPending(db, { limit: 10 });
       assert.equal(enriched.length, 3); // workspaceDir (root) + 2 projects
 
       // Cached on subsequent call
-      const cached = enrichDirectory(db, nodeProj);
+      const cached = await enrichDirectory(db, nodeProj);
       assert.equal(cached.cached, true);
       assert.match(cached.summary ?? "", /billing-service@2\.1\.0/);
       assert.match(cached.summary ?? "", /invoice generation/);
@@ -247,7 +247,7 @@ describe("ops-fs lazy enrichment and FTS5 search", () => {
     }
   });
 
-  it("redacts secrets if accidentally present in package.json description", () => {
+  it("redacts secrets if accidentally present in package.json description", async () => {
     const proj = join(workspaceDir, "leaky-proj");
     mkdirSync(proj, { recursive: true });
     writeFileSync(
@@ -260,9 +260,84 @@ describe("ops-fs lazy enrichment and FTS5 search", () => {
 
     const db = openDb(dbPath);
     try {
-      const res = enrichDirectory(db, proj);
+      const res = await enrichDirectory(db, proj);
       assert.ok(!JSON.stringify(res).includes("ghp_1234567890"));
       assert.match(res.summary ?? "", /redacted/i);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("supports manual summary and tags annotation on folders without README/package.json", async () => {
+    const courseDir = join(workspaceDir, "cs410-spring");
+    mkdirSync(courseDir, { recursive: true });
+    writeFileSync(join(courseDir, "lecture1.pdf"), "pdf-placeholder");
+
+    const db = openDb(dbPath);
+    try {
+      const res = await enrichDirectory(db, courseDir, {
+        summary: "Distributed Systems course notes and homework",
+        tags: ["coursework", "distributed-systems", "coursework"],
+      });
+      assert.equal(res.cached, false);
+      assert.match(res.summary ?? "", /Distributed Systems course notes/);
+      assert.match(res.summary ?? "", /\[tags: coursework, distributed-systems\]/);
+      assert.deepEqual(res.meta?.tags, ["coursework", "distributed-systems"]);
+      assert.equal(res.meta?.manual, true);
+
+      const hits = searchNodes(db, { query: "distributed-systems" });
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0]?.name, "cs410-spring");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("supports semantic enrichment while excluding secret files and redacting secrets", async () => {
+    const notesDir = join(workspaceDir, "research-notes");
+    mkdirSync(notesDir, { recursive: true });
+    writeFileSync(join(notesDir, "syllabus.md"), "# Compilers\n\nParsing and SSA optimization.\n");
+    writeFileSync(
+      join(notesDir, ".env.local"),
+      "SECRET_TOKEN=ghp_1234567890abcdef1234567890abcdef1234\n",
+    );
+    writeFileSync(
+      join(notesDir, "notes.txt"),
+      "Leak check: ghp_1234567890abcdef1234567890abcdef1234\n",
+    );
+
+    const seenContents: string[] = [];
+    const db = openDb(dbPath);
+    try {
+      const res = await enrichDirectory(db, notesDir, {
+        semantic: true,
+        enrichOpts: {
+          cacheDir: join(tempDir, "enrich-cache"),
+          backend: {
+            kind: "none",
+            isAvailable: () => true,
+            async enrich(items) {
+              for (const item of items) seenContents.push(item.content);
+              return Object.fromEntries(
+                items.map((item) => [
+                  item.id,
+                  {
+                    summary: "Compiler design notes covering parsing and SSA.",
+                    tags: ["compilers", "ssa"],
+                  },
+                ]),
+              );
+            },
+          },
+        },
+      });
+
+      assert.equal(seenContents.length, 1);
+      assert.ok(!seenContents[0]?.includes(".env.local"));
+      assert.ok(!seenContents[0]?.includes("ghp_1234567890"));
+      assert.match(res.summary ?? "", /Compiler design notes/);
+      assert.deepEqual(res.meta?.tags, ["compilers", "ssa"]);
+      assert.equal((res.meta?.semantic as { backend?: string } | undefined)?.backend, "none");
     } finally {
       db.close();
     }

@@ -28,4 +28,6 @@ User-set labels (`fs_label`) are preserved across re-scans; pass `clear` to reve
 2. Register roots with `fs_label` (`label: "root"`) and mark unwanted subtrees with `label: "skip"`.
 3. Run `fs_scan` for fast incremental `mtime`/`size` updates.
 4. Run `fs_enrich` on specific directories or pending projects to extract `package.json`, `pyproject.toml`, and `README` summaries into FTS5.
+   - For personal or course folders without manifest files, pass `path` with manual `summary` and/or `tags` to annotate them directly.
+   - Pass `semantic: true` to run semantic enrichment (`packages/core/enrich`, controlled by `OPS_ENRICH_BACKEND=cursor-agent|agy|none` and `OPS_ENRICH_MODEL`) over safe metadata, filenames, and excerpts while preserving secret-file exclusion and `findSecrets()` redaction.
 5. Query with `fs_search` (FTS5 + `label`/`kind`/`ext`/`underPath` filters) or browse with `fs_tree`.
