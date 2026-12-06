@@ -52,6 +52,62 @@ const OPTIONAL_ENVS = ["qa", "staging"] as const;
 /** Heads `main` accepts: promotions from env branches and Dependabot. */
 const MAIN_SOURCES = /^(?:dev|qa|staging|dependabot\/.+)$/;
 const isEnvBranch = (b: string): boolean => (ENV_BRANCHES as readonly string[]).includes(b);
+const branchRef = (desc = "Branch name.") =>
+  str(desc, { pattern: "^[^\\s~^:?*\\[\\\\]+$", minLength: 1, maxLength: 255 });
+
+/** Rejects malformed or traversal-like branch names and returns the validated name. */
+export function assertValidBranchName(branch: string): string {
+  if (!branch || /^\/|\/$|\.\.|\/\/|\s/.test(branch) || branch.toLowerCase().startsWith("refs/")) {
+    throw new ToolError(`Invalid branch name "${branch}".`);
+  }
+  return branch;
+}
+
+function encodeBranchPath(branch: string): string {
+  return assertValidBranchName(branch)
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+/** Builds a GitHub pull-request PATCH payload from optional edit fields. */
+export function buildPrPatch(input: {
+  base?: string | undefined;
+  title?: string | undefined;
+  body?: string | undefined;
+}): Record<string, string> {
+  const patch: Record<string, string> = {};
+  if (input.base !== undefined) patch.base = assertValidBranchName(input.base);
+  if (input.title !== undefined) patch.title = input.title;
+  if (input.body !== undefined) patch.body = input.body;
+  return patch;
+}
+
+/**
+ * Ensures a remote branch is safe to delete: never an environment branch, never the repository's
+ * current default branch, and must have zero commits ahead of the default branch.
+ */
+export function assertBranchDeletable(
+  branch: string,
+  defaultBranch: string,
+  aheadBy: number,
+): void {
+  const name = assertValidBranchName(branch);
+  const lower = name.toLowerCase();
+  if (ENV_BRANCHES.some((env) => env.toLowerCase() === lower)) {
+    throw new ToolError(`Refusing to delete protected environment branch "${name}".`);
+  }
+  if (defaultBranch.toLowerCase() === lower) {
+    throw new ToolError(
+      `Refusing to delete "${name}" because it is the repository's current default branch.`,
+    );
+  }
+  if (aheadBy > 0) {
+    throw new ToolError(
+      `Refusing to delete "${name}": it has ${aheadBy} commit(s) not yet in "${defaultBranch}". Merge or retarget it first.`,
+    );
+  }
+}
 
 export type MergeMethod = "squash" | "merge";
 
@@ -795,6 +851,54 @@ const tools = [
       }),
   }),
   tool({
+    name: "github_pr_edit",
+    title: "Edit pull request",
+    tier: "write",
+    description:
+      "Update a pull request's base branch, title, body, or draft state (e.g. retarget base branch, fix title, or mark ready/draft).",
+    input: obj(
+      {
+        repo,
+        number,
+        base: branchRef("New base branch."),
+        title: str("New PR title.", { minLength: 1, maxLength: 256 }),
+        body,
+        draft: bool("Convert to draft (true) or mark ready for review (false)."),
+      },
+      ["repo", "number"],
+    ),
+    scope: ownerScope,
+    summarize: (a) => {
+      const parts = [
+        a.base ? `base→${a.base}` : "",
+        a.title ? `title="${a.title.slice(0, 60)}"` : "",
+        a.body ? "update body" : "",
+        a.draft === true ? "mark draft" : a.draft === false ? "mark ready" : "",
+      ].filter(Boolean);
+      return `${a.repo}#${a.number}: ${parts.join(", ") || "no changes"}`;
+    },
+    run: async (a, { cli }) => {
+      const patch = buildPrPatch(a);
+      if (!Object.keys(patch).length && a.draft === undefined) {
+        throw new ToolError("Provide at least one field to update (base, title, body, or draft).");
+      }
+      const n = String(a.number);
+      if (Object.keys(patch).length) {
+        await cli(["api", "-X", "PATCH", `repos/${a.repo}/pulls/${n}`, "--input", "-"], {
+          input: JSON.stringify(patch),
+          parse: "json",
+        });
+      }
+      if (a.draft !== undefined) {
+        const args = ["pr", "ready", n, "-R", a.repo, ...(a.draft ? ["--undo"] : [])];
+        await cli(args, { parse: "text" });
+      }
+      return cli<JsonObject>(["pr", "view", n, "-R", a.repo, "--json", PR_FIELDS], {
+        parse: "json",
+      });
+    },
+  }),
+  tool({
     name: "github_issue_create",
     title: "Create issue",
     tier: "write",
@@ -1212,6 +1316,84 @@ const tools = [
         labels: Object.keys(GITOPS_LABELS),
         rulesets,
         ...(project ? { project } : {}),
+      };
+    },
+  }),
+
+  tool({
+    name: "github_repo_set_default_branch",
+    title: "Set repository default branch",
+    tier: "write",
+    description:
+      "Switch a repository's default branch on GitHub to an existing branch (e.g. migrating master → main before github_repo_bootstrap).",
+    input: obj({ repo, branch: branchRef("Existing target branch name.") }, ["repo", "branch"]),
+    scope: ownerScope,
+    summarize: (a) => `${a.repo}: set default branch → ${a.branch}`,
+    run: async (a, { cli }) => {
+      const target = assertValidBranchName(a.branch);
+      const info = await cli<{ default_branch: string }>(["api", `repos/${a.repo}`], {
+        parse: "json",
+      });
+      if (info.default_branch === target) {
+        return { repo: a.repo, defaultBranch: target, changed: false };
+      }
+      const encoded = encodeBranchPath(target);
+      await cli(["api", `repos/${a.repo}/git/ref/heads/${encoded}`], { parse: "json" }).catch(
+        () => {
+          throw new ToolError(`Branch "${target}" does not exist on ${a.repo}. Push it first.`);
+        },
+      );
+      await cli(["api", "-X", "PATCH", `repos/${a.repo}`, "--input", "-"], {
+        input: JSON.stringify({ default_branch: target }),
+        parse: "text",
+      });
+      return {
+        repo: a.repo,
+        defaultBranch: target,
+        previousDefaultBranch: info.default_branch,
+        changed: true,
+      };
+    },
+  }),
+
+  tool({
+    name: "github_branch_delete",
+    title: "Delete merged remote branch",
+    tier: "write",
+    description:
+      "Delete a remote branch after verifying it is not an environment branch, not the default branch, and has zero commits ahead of the default branch (e.g. cleaning up legacy master after migrating to main).",
+    input: obj({ repo, branch: branchRef("Remote branch name to delete.") }, ["repo", "branch"]),
+    scope: ownerScope,
+    summarize: (a) => `${a.repo}: delete merged branch ${a.branch}`,
+    run: async (a, { cli }) => {
+      const target = assertValidBranchName(a.branch);
+      assertBranchDeletable(target, "", 0);
+      const info = await cli<{ default_branch: string }>(["api", `repos/${a.repo}`], {
+        parse: "json",
+      });
+      assertBranchDeletable(target, info.default_branch, 0);
+      const encodedTarget = encodeBranchPath(target);
+      await cli(["api", `repos/${a.repo}/git/ref/heads/${encodedTarget}`], {
+        parse: "json",
+      }).catch(() => {
+        throw new ToolError(`Branch "${target}" does not exist on ${a.repo}.`);
+      });
+      const compare = await cli<{ status: string; ahead_by: number }>(
+        [
+          "api",
+          `repos/${a.repo}/compare/${encodeBranchPath(info.default_branch)}...${encodedTarget}`,
+        ],
+        { parse: "json" },
+      );
+      assertBranchDeletable(target, info.default_branch, compare.ahead_by);
+      await cli(["api", "-X", "DELETE", `repos/${a.repo}/git/refs/heads/${encodedTarget}`], {
+        parse: "text",
+      });
+      return {
+        repo: a.repo,
+        deleted: target,
+        comparedTo: info.default_branch,
+        status: compare.status,
       };
     },
   }),
