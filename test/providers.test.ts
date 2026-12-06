@@ -32,6 +32,7 @@ import google, {
 import {
   buildAddMessageFrame,
   inhouseStatus,
+  uploadFile,
   websocketBase,
 } from "../plugins/ops-inhouse/client.ts";
 import inhouse from "../plugins/ops-inhouse/provider.ts";
@@ -460,6 +461,62 @@ describe("inhouse status", () => {
       },
       trigger_ws_message_id: "abc123",
     });
+  });
+
+  it("uploads via multipart POST when upload_fields exist and PUT otherwise", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "inhouse-upload-"));
+    const sample = join(dir, "evidence.txt");
+    writeFileSync(sample, "hello attachment");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      OPS_HOME: join(dir, "ops-home"),
+      INHOUSE_ACCESS_TOKEN: "tok",
+    };
+    const origFetch = globalThis.fetch;
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    let withFields = true;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body });
+      if (url.endsWith("/api/get-presigned-upload-url")) {
+        return new Response(
+          JSON.stringify({
+            url: "https://s3.example.test/bucket",
+            storage_id: "stor-9",
+            ...(withFields ? { upload_fields: { key: "uploads/k", policy: "p" } } : {}),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://s3.example.test/bucket") {
+        return new Response(null, { status: method === "POST" ? 204 : 200 });
+      }
+      if (url.endsWith("/api/attachments/stor-9/complete")) {
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const postRes = await uploadFile(sample, undefined, env);
+      assert.deepEqual(postRes, { storageId: "stor-9", name: "evidence.txt", bytes: 16 });
+      assert.equal(calls[1]?.method, "POST");
+      const uploadBody = calls[1]?.body;
+      assert.ok(uploadBody instanceof FormData);
+      const keys = [...uploadBody.keys()];
+      assert.deepEqual(keys, ["key", "policy", "file"]);
+
+      calls.length = 0;
+      withFields = false;
+      const putRes = await uploadFile(sample, "renamed.txt", env);
+      assert.deepEqual(putRes, { storageId: "stor-9", name: "renamed.txt", bytes: 16 });
+      assert.equal(calls[1]?.method, "PUT");
+    } finally {
+      globalThis.fetch = origFetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
