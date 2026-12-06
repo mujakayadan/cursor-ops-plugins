@@ -9,7 +9,7 @@
 | Owner | Repository maintainer (`mujakayadan`) |
 | Repository | mujakayadan/tickit |
 | Platform | Canonical `.litemcp/` source compiled by `litemcp` on Node.js `>= 24` (Windows, macOS, Linux) |
-| Status | Proposed |
+| Status | Accepted |
 
 ## 1. Context and scope
 
@@ -350,10 +350,10 @@ erDiagram
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](docs/adr/0001-record-architecture-decisions.md) | Record architecture decisions under `docs/adr/` | Accepted |
-| [0002](docs/adr/0002-canonical-litemcp-source-format.md) | Canonical `.litemcp/` plugin source format with zero legacy compatibility | Proposed |
-| [0003](docs/adr/0003-hybrid-mcp-hub-and-stdio-writes.md) | Hybrid MCP transport: shared `litemcp serve` read hub and per-harness stdio writes | Proposed |
-| [0004](docs/adr/0004-canonical-hooks-and-harness-capability-matrix.md) | Canonical hook enforcement and graceful degradation across non-hook harnesses | Proposed |
-| [0005](docs/adr/0005-rebrand-tickit-and-copier-gitops.md) | Rename repository to `tickit` with integrated Copier templates and one-way GitOps | Proposed |
+| [0002](docs/adr/0002-canonical-litemcp-source-format.md) | Canonical `.litemcp/` plugin source format with zero legacy compatibility | Accepted |
+| [0003](docs/adr/0003-hybrid-mcp-hub-and-stdio-writes.md) | Hybrid MCP transport: shared `litemcp serve` read hub and per-harness stdio writes | Accepted |
+| [0004](docs/adr/0004-canonical-hooks-and-harness-capability-matrix.md) | Canonical hook enforcement and graceful degradation across non-hook harnesses | Accepted |
+| [0005](docs/adr/0005-rebrand-tickit-and-copier-gitops.md) | Rename repository to `tickit` with integrated Copier templates and one-way GitOps | Accepted |
 
 ## 18. Risks
 

@@ -39,6 +39,7 @@ Replace Cursor-coupled plugin definitions with `.litemcp/` canonical source file
 
 ### T-001 Upgrade `litemcp` prerequisite & scaffold `.litemcp/suite.json`
 
+- **Issue:** #154
 - **Milestone:** M1
 - **Depends on:** none
 - **Traces:** FR-01, NFR-05, ARCHITECTURE.md §1 Context and scope, ADR-0002
@@ -53,6 +54,7 @@ Wait for `litemcp` `M5`–`M6` (`T-013`–`T-016`) release. Create root `.litemc
 
 ### T-002 Migrate all 24 plugin manifests to `.litemcp/plugin.json` & remove `.cursor-plugin/`
 
+- **Issue:** #155
 - **Milestone:** M1
 - **Depends on:** T-001
 - **Traces:** FR-01, ARCHITECTURE.md §5 Containers, ADR-0002
@@ -67,6 +69,7 @@ Convert every `plugins/<name>/.cursor-plugin/plugin.json` into `plugins/<name>/.
 
 ### T-003 Migrate all 19 `mcp.json` configs to canonical `${PLUGIN_ROOT}` and `litemcp` hub URLs
 
+- **Issue:** #156
 - **Milestone:** M1
 - **Depends on:** T-002
 - **Traces:** FR-01, FR-03, ARCHITECTURE.md §9 Interfaces, ADR-0002, ADR-0003
@@ -81,6 +84,7 @@ Update every `plugins/*/mcp.json` (`18` provider plugins + `ops-rea`) to replace
 
 ### T-004 Migrate all plugin hooks and `packages/core/run-guard.ts` to canonical contract
 
+- **Issue:** #157
 - **Milestone:** M1
 - **Depends on:** T-001
 - **Traces:** FR-04, NFR-02, ARCHITECTURE.md §7 Runtime flows, ADR-0004
@@ -95,6 +99,7 @@ Rewrite `plugins/*/hooks/hooks.json` to use canonical `CanonicalHookEvent` keys 
 
 ### T-005 Convert `rules/*.mdc` across plugins to canonical `rules/*.md`
 
+- **Issue:** #158
 - **Milestone:** M1
 - **Depends on:** T-002
 - **Traces:** FR-01, FR-07, NFR-01, ARCHITECTURE.md §5 Containers, ADR-0002
@@ -113,6 +118,7 @@ Eliminate duplicate server/loader infrastructure inside `tickit` by delegating H
 
 ### T-006 Implement `scripts/hub.ts` in-process read handler module for `litemcp serve`
 
+- **Issue:** #159
 - **Milestone:** M2
 - **Depends on:** T-003
 - **Traces:** FR-03, NFR-03, ARCHITECTURE.md §5 Containers, ADR-0003
@@ -127,6 +133,7 @@ Create `scripts/hub.ts` importing all 18 provider plugins' `read`-tier MCP handl
 
 ### T-007 Delete `scripts/serve.ts`, `packages/core/suite.ts`, and Cursor `workspaceOpen` auto-loader
 
+- **Issue:** #160
 - **Milestone:** M2
 - **Depends on:** T-006
 - **Traces:** FR-03, NFR-05, ARCHITECTURE.md §1 Context and scope, ADR-0003
@@ -141,6 +148,7 @@ Remove `scripts/serve.ts`, `packages/core/suite.ts`, `scripts/workspace-plugins.
 
 ### T-008 Update `ops-control` & `ops-models` for multi-harness awareness
 
+- **Issue:** #161
 - **Milestone:** M2
 - **Depends on:** T-004, T-007
 - **Traces:** FR-02, FR-04, ARCHITECTURE.md §6 Deployment, ADR-0004
@@ -155,6 +163,7 @@ Audit `plugins/ops-control/`, `plugins/ops-models/`, and `plugins/ops-core/skill
 
 ### T-009 Harden server-side validation across all providers for guided harnesses
 
+- **Issue:** #162
 - **Milestone:** M2
 - **Depends on:** T-004
 - **Traces:** FR-04, NFR-02, NFR-04, ARCHITECTURE.md §10 Security, ADR-0004
@@ -173,6 +182,7 @@ Rename the repository and templates cleanly to `mujakayadan/tickit`, embed the `
 
 ### T-010 Update `package.json`, `copier.yml`, `DEFAULT_SOURCE`, and Copier templates to `mujakayadan/tickit`
 
+- **Issue:** #163
 - **Milestone:** M3
 - **Depends on:** T-002
 - **Traces:** FR-05, FR-06, ARCHITECTURE.md §14 Environments and delivery, ADR-0005
@@ -187,6 +197,7 @@ Rename `package.json` (`"name": "tickit"`), update `copier.yml`, `plugins/ops-sc
 
 ### T-011 Rewrite `README.md` with `tickit` logo, multi-harness commands, and capability matrix
 
+- **Issue:** #164
 - **Milestone:** M3
 - **Depends on:** T-007, T-010
 - **Traces:** FR-02, FR-04, FR-05, ARCHITECTURE.md §6 Deployment, ADR-0004, ADR-0005
@@ -205,6 +216,7 @@ Prove end-to-end compilation and runtime execution across harnesses, execute the
 
 ### T-012 Cross-harness compilation matrix test in CI (`verify`)
 
+- **Issue:** #165
 - **Milestone:** M4
 - **Depends on:** T-005, T-006, T-011
 - **Traces:** FR-02, NFR-01, ARCHITECTURE.md §14 Environments and delivery
@@ -219,6 +231,7 @@ Add an automated smoke test (`scripts/smoke.ts` / CI step) compiling the full ca
 
 ### T-013 Rename GitHub repository (`cursor-ops-plugins` -> `tickit`) & migrate local checkouts
 
+- **Issue:** #166
 - **Milestone:** M4
 - **Depends on:** T-010, T-011, T-012
 - **Traces:** FR-05, ARCHITECTURE.md §18 Risks, ADR-0005
@@ -233,6 +246,7 @@ Execute the GitHub repository rename `mujakayadan/cursor-ops-plugins` -> `mujaka
 
 ### T-014 Full security, performance, standards, and docs review pass + ADR acceptance
 
+- **Issue:** #167
 - **Milestone:** M4
 - **Depends on:** T-012, T-013
 - **Traces:** FR-01, FR-02, FR-03, FR-04, NFR-01, NFR-02, NFR-03, NFR-04, ARCHITECTURE.md §17 Decisions
