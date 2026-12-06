@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveBinary } from "../packages/core/cli.ts";
@@ -19,6 +19,8 @@ import {
   suitePlugins,
 } from "../packages/core/suite.ts";
 import type { Config, Provider, ServerTier } from "../packages/core/types.ts";
+import { resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
+import { formatDuration } from "../plugins/ops-inhouse/login.ts";
 import { PLUGINS_DIR, providerPlugins } from "./lib.ts";
 import { ensureServer, hubListenerPid } from "./serve-client.ts";
 
@@ -29,8 +31,8 @@ provider its CLIs, toolchain and sign-in for each credential tier. Every failure
   --dir <path>  also run \`litemcp doctor --dir <path>\` on a compiled bundle directory
   --json        machine-readable output: { ok, rows: [{ area, check, status, detail, fix? }] }`;
 
-type Status = "OK" | "WARN" | "FAIL";
-interface Row {
+export type Status = "OK" | "WARN" | "FAIL";
+export interface Row {
   area: string;
   check: string;
   status: Status;
@@ -38,168 +40,57 @@ interface Row {
   fix?: string;
 }
 
-const args = process.argv.slice(2);
-if (args.includes("--help") || args.includes("-h")) {
-  console.log(USAGE);
-  process.exit(0);
-}
-
-let bundleDir: string | undefined;
-let jsonFlag = false;
-for (let i = 0; i < args.length; i += 1) {
-  const arg = args[i] ?? "";
-  if (arg === "--json") {
-    jsonFlag = true;
-  } else if (arg === "--dir") {
-    const val = args[i + 1];
-    if (!val) {
-      console.error(`--dir requires a path\n\n${USAGE}`);
-      process.exit(64);
-    }
-    bundleDir = val;
-    i += 1;
-  } else {
-    console.error(`Unknown option ${arg}\n\n${USAGE}`);
-    process.exit(64);
-  }
-}
-
 const TIERS: ServerTier[] = ["read", "write"];
 /** Sign-in and toolchain probes; a CLI waiting for input fails the check instead of stalling. */
 const PROBE_TIMEOUT_MS = 20_000;
-const rows: Row[] = [];
+
 function toRow(area: string, check: string, ok: boolean | null, detail = "", fix?: string): Row {
   const status: Status = ok === null ? "WARN" : ok ? "OK" : "FAIL";
   return { area, check, status, detail, ...(status !== "OK" && fix ? { fix } : {}) };
 }
-function row(...rowArgs: Parameters<typeof toRow>): void {
-  rows.push(toRow(...rowArgs));
-}
+
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const firstLine = (err: unknown) => (message(err).split("\n")[0] ?? "").slice(0, 120);
 
-const [major = 0] = process.versions.node.split(".").map(Number);
-row(
-  "runtime",
-  "node >= 24",
-  major >= 24,
-  process.versions.node,
-  "winget install --id OpenJS.NodeJS.LTS --exact (Windows) or brew install node",
-);
-row(
-  "runtime",
-  "TypeScript type stripping",
-  process.features.typescript !== false,
-  String(process.features.typescript),
-  "use a Node 24+ build without --no-experimental-strip-types",
-);
-
-let litemcpBin: ReturnType<typeof resolveBinary> | undefined;
-try {
-  litemcpBin = resolveBinary("litemcp");
-  row("install", "litemcp on PATH", true, litemcpBin.prefixArgs[0] ?? litemcpBin.command);
-} catch (err) {
-  row(
-    "install",
-    "litemcp on PATH",
-    false,
-    firstLine(err),
-    "install `litemcp` globally so `litemcp serve`, `litemcp compile`, and `litemcp doctor` are on PATH",
-  );
-}
-
-const fileToken = existsSync(serveTokenPath())
-  ? readFileSync(serveTokenPath(), "utf8").trim()
-  : undefined;
-const tokenMatches = fileToken !== undefined && process.env[SERVE_TOKEN_ENV] === fileToken;
-row(
-  "install",
-  `${SERVE_TOKEN_ENV} in this environment`,
-  !fileToken ? false : tokenMatches || null,
-  !fileToken ? "no token file" : tokenMatches ? "matches the token file" : "missing or different",
-  !fileToken
-    ? "ops install"
-    : "restart your terminal or IDE so it inherits the variable (or use `--token-file ~/.ops/serve.token`)",
-);
-
-await ensureServer();
-const health = await serveHealth();
-const listener = health ? { listening: true } : await hubListenerPid(300);
-row(
-  "install",
-  `read hub ${SERVE_ORIGIN}`,
-  health ? true : listener.listening ? false : null,
-  health
-    ? `pid ${health.pid} (${health.servers.length} servers)`
-    : listener.listening
-      ? `unexpected listener on ${SERVE_ORIGIN}${listener.pid ? ` (pid ${listener.pid})` : ""}`
-      : "down",
-  listener.listening && !health
-    ? "ops serve --restart"
-    : "ops serve --background (or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`)",
-);
-
-if (litemcpBin && bundleDir) {
-  const doctorArgs = [
-    ...litemcpBin.prefixArgs,
-    "doctor",
-    "--dir",
-    bundleDir,
-    "--probe-url",
-    `${SERVE_ORIGIN}/health`,
-    "--json",
-  ];
-  const res = spawnSync(litemcpBin.command, doctorArgs, {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  try {
-    const report = JSON.parse(res.stdout) as {
-      checks?: {
-        id: string;
-        status: "pass" | "warn" | "fail";
-        message: string;
-        remediation?: string;
-      }[];
-    };
-    for (const check of report.checks ?? []) {
-      const ok = check.status === "pass" ? true : check.status === "warn" ? null : false;
-      row("litemcp", check.id, ok, check.message, check.remediation);
-    }
-  } catch (err) {
-    row(
-      "litemcp",
-      `litemcp doctor --dir ${bundleDir}`,
-      false,
-      firstLine(err),
-      `run \`litemcp doctor --dir ${bundleDir}\` directly`,
+export function inhouseTokenRow(env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Row {
+  const res = resolveInhouseToken(env, nowMs);
+  if (res.source === "none") {
+    return toRow(
+      "inhouse",
+      "inhouse token",
+      null,
+      "unconfigured (neither INHOUSE_ACCESS_TOKEN nor ~/.ops/inhouse.token)",
+      "ops inhouse login",
     );
   }
-}
-
-let cfg: Config | undefined;
-try {
-  cfg = loadConfig();
-  const found = existsSync(configPath());
-  row(
-    "config",
-    configPath(),
-    found || null,
-    found ? "loaded" : "missing, using defaults",
-    "ops install",
-  );
-} catch (err) {
-  row("config", configPath(), false, message(err), `fix the JSON in ${configPath()}`);
-}
-
-for (const p of suitePlugins(PLUGINS_DIR, cfg?.suite.disabledPlugins ?? [])) {
-  row(
-    "plugins",
-    p.name,
-    p.enabled || null,
-    p.enabled ? p.version : "disabled in config",
-    "enable it with control_plugin_set if you want it",
-  );
+  const sourceLabel = res.source === "env" ? "INHOUSE_ACCESS_TOKEN" : "~/.ops/inhouse.token";
+  if (res.malformed) {
+    return toRow(
+      "inhouse",
+      "inhouse token",
+      false,
+      `malformed token in ${sourceLabel}${res.reason ? `: ${res.reason}` : ""}`,
+      "ops inhouse login",
+    );
+  }
+  if (res.expired) {
+    const at = res.expiresAt ? ` at ${res.expiresAt}` : "";
+    const ago =
+      res.expiresInSeconds !== null ? ` (${formatDuration(res.expiresInSeconds)} ago)` : "";
+    return toRow(
+      "inhouse",
+      "inhouse token",
+      false,
+      `expired${at}${ago} (${sourceLabel})`,
+      "ops inhouse login",
+    );
+  }
+  const ttl =
+    res.expiresInSeconds !== null
+      ? `, expires in ${formatDuration(res.expiresInSeconds)}`
+      : ", no exp claim";
+  const stale = res.staleEnvIgnored ? "; stale INHOUSE_ACCESS_TOKEN ignored" : "";
+  return toRow("inhouse", "inhouse token", true, `valid (${sourceLabel}${ttl}${stale})`);
 }
 
 /** Pick a human-readable identity out of a whoami-style response. */
@@ -212,7 +103,7 @@ function identity(out: unknown): string {
   return "authenticated";
 }
 
-function signInFix(provider: Provider, tier: ServerTier): string {
+function signInFix(provider: Provider, tier: ServerTier, cfg: Config | undefined): string {
   const configured = cfg?.providers[provider.id]?.credentials?.[tier];
   if (configured && (configured.args.length || Object.keys(configured.env).length)) {
     return `sign in the identity set in providers.${provider.id}.credentials.${tier} (ops-onboarding skill)`;
@@ -223,12 +114,24 @@ function signInFix(provider: Provider, tier: ServerTier): string {
   return `in your terminal: ${signIn.command}${signIn.note ? ` — ${signIn.note}` : ""}${skill}`;
 }
 
-const probeCfg: Config | undefined = cfg && {
-  ...cfg,
-  execution: { ...cfg.execution, timeoutMs: PROBE_TIMEOUT_MS },
-};
+function privilegedRow(id: string, cfg: Config | undefined): Row {
+  const privileged = privilegedEnabled(id, cfg);
+  return toRow(
+    id,
+    "privileged tools",
+    privileged ? null : true,
+    privileged ? "ENABLED" : "disabled (default)",
+    process.env.OPS_ALLOW_PRIVILEGED === "1"
+      ? "unset OPS_ALLOW_PRIVILEGED when you are done"
+      : `set providers.${id}.allowPrivileged to false when you are done`,
+  );
+}
 
-async function checkProvider(plugin: string): Promise<Row[]> {
+async function checkProvider(
+  plugin: string,
+  cfg: Config | undefined,
+  probeCfg: Config | undefined,
+): Promise<Row[]> {
   const module = (await import(pathToFileURL(join(PLUGINS_DIR, plugin, "provider.ts")).href)) as {
     default: Provider;
   };
@@ -250,24 +153,37 @@ async function checkProvider(plugin: string): Promise<Row[]> {
       out.push(toRow(id, `${extra} on PATH`, false, firstLine(err), installFix));
     }
   }
-  const { status: statusTool, whoami } = provider.onboarding ?? {};
-  const status = provider.tools.find((t) => t.name === statusTool);
-  if (status) {
-    const fix = `${installFix} --optional`;
-    try {
-      const res = (await status.run({}, makeContext(provider, status, probeCfg))) as Record<
-        string,
-        unknown
-      >;
-      const ready = res.ready ?? Object.values(res.engines ?? {}).some(Boolean);
-      const detail = String(res.distribution ?? res.mmdc ?? res.note ?? "").slice(0, 120);
-      out.push(toRow(id, "toolchain", ready === true || null, detail, fix));
-    } catch (err) {
-      out.push(toRow(id, "toolchain", false, firstLine(err), fix));
+
+  let skipWhoami = false;
+  if (id === "inhouse") {
+    const tokenRow = inhouseTokenRow();
+    out.push(tokenRow);
+    skipWhoami = tokenRow.status !== "OK";
+  } else {
+    const { status: statusTool } = provider.onboarding ?? {};
+    const status = provider.tools.find((t) => t.name === statusTool);
+    if (status) {
+      const fix = `${installFix} --optional`;
+      try {
+        const res = (await status.run({}, makeContext(provider, status, probeCfg))) as Record<
+          string,
+          unknown
+        >;
+        const ready = res.ready ?? Object.values(res.engines ?? {}).some(Boolean);
+        const detail = String(res.distribution ?? res.mmdc ?? res.note ?? "").slice(0, 120);
+        out.push(toRow(id, "toolchain", ready === true || null, detail, fix));
+      } catch (err) {
+        out.push(toRow(id, "toolchain", false, firstLine(err), fix));
+      }
     }
   }
-  const probe = provider.tools.find((t) => t.name === whoami);
-  if (!probe) return out;
+
+  const probe = provider.tools.find((t) => t.name === provider.onboarding?.whoami);
+  if (!probe || skipWhoami) {
+    if (probe) out.push(privilegedRow(id, cfg));
+    return out;
+  }
+
   // Tiers with the same credentials share one probe, so a CLI never refreshes one login twice at once.
   const probes = new Map<string, Promise<string>>();
   const tiers = await Promise.all(
@@ -283,34 +199,196 @@ async function checkProvider(plugin: string): Promise<Row[]> {
       try {
         return toRow(id, `${tier} credentials`, true, await identityOf);
       } catch (err) {
-        return toRow(id, `${tier} credentials`, false, firstLine(err), signInFix(provider, tier));
+        return toRow(
+          id,
+          `${tier} credentials`,
+          false,
+          firstLine(err),
+          signInFix(provider, tier, cfg),
+        );
       }
     }),
   );
-  const privileged = privilegedEnabled(id, cfg);
-  return [
-    ...out,
-    ...tiers,
-    toRow(
-      id,
-      "privileged tools",
-      privileged ? null : true,
-      privileged ? "ENABLED" : "disabled (default)",
-      process.env.OPS_ALLOW_PRIVILEGED === "1"
-        ? "unset OPS_ALLOW_PRIVILEGED when you are done"
-        : `set providers.${id}.allowPrivileged to false when you are done`,
-    ),
-  ];
+  return [...out, ...tiers, privilegedRow(id, cfg)];
 }
 
-rows.push(...(await Promise.all(providerPlugins().map(checkProvider))).flat());
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
 
-const ok = !rows.some((r) => r.status === "FAIL");
-if (jsonFlag) {
-  console.log(JSON.stringify({ ok, rows }, null, 2));
-} else {
-  console.table(rows.map(({ fix: _fix, ...r }) => r));
-  const fixes = [...new Set(rows.flatMap((r) => (r.fix ? [`${r.status}  ${r.fix}`] : [])))];
-  if (fixes.length) console.log(`\nTo fix:\n${fixes.map((f) => `  ${f}`).join("\n")}`);
+  let bundleDir: string | undefined;
+  let jsonFlag = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--json") {
+      jsonFlag = true;
+    } else if (arg === "--dir") {
+      const val = args[i + 1];
+      if (!val) {
+        console.error(`--dir requires a path\n\n${USAGE}`);
+        process.exit(64);
+      }
+      bundleDir = val;
+      i += 1;
+    } else {
+      console.error(`Unknown option ${arg}\n\n${USAGE}`);
+      process.exit(64);
+    }
+  }
+
+  const rows: Row[] = [];
+  const row = (...rowArgs: Parameters<typeof toRow>): void => {
+    rows.push(toRow(...rowArgs));
+  };
+
+  const [major = 0] = process.versions.node.split(".").map(Number);
+  row(
+    "runtime",
+    "node >= 24",
+    major >= 24,
+    process.versions.node,
+    "winget install --id OpenJS.NodeJS.LTS --exact (Windows) or brew install node",
+  );
+  row(
+    "runtime",
+    "TypeScript type stripping",
+    process.features.typescript !== false,
+    String(process.features.typescript),
+    "use a Node 24+ build without --no-experimental-strip-types",
+  );
+
+  let litemcpBin: ReturnType<typeof resolveBinary> | undefined;
+  try {
+    litemcpBin = resolveBinary("litemcp");
+    row("install", "litemcp on PATH", true, litemcpBin.prefixArgs[0] ?? litemcpBin.command);
+  } catch (err) {
+    row(
+      "install",
+      "litemcp on PATH",
+      false,
+      firstLine(err),
+      "install `litemcp` globally so `litemcp serve`, `litemcp compile`, and `litemcp doctor` are on PATH",
+    );
+  }
+
+  const fileToken = existsSync(serveTokenPath())
+    ? readFileSync(serveTokenPath(), "utf8").trim()
+    : undefined;
+  const tokenMatches = fileToken !== undefined && process.env[SERVE_TOKEN_ENV] === fileToken;
+  row(
+    "install",
+    `${SERVE_TOKEN_ENV} in this environment`,
+    !fileToken ? false : tokenMatches || null,
+    !fileToken ? "no token file" : tokenMatches ? "matches the token file" : "missing or different",
+    !fileToken
+      ? "ops install"
+      : "restart your terminal or IDE so it inherits the variable (or use `--token-file ~/.ops/serve.token`)",
+  );
+
+  await ensureServer();
+  const health = await serveHealth();
+  const listener = health ? { listening: true } : await hubListenerPid(300);
+  row(
+    "install",
+    `read hub ${SERVE_ORIGIN}`,
+    health ? true : listener.listening ? false : null,
+    health
+      ? `pid ${health.pid} (${health.servers.length} servers)`
+      : listener.listening
+        ? `unexpected listener on ${SERVE_ORIGIN}${listener.pid ? ` (pid ${listener.pid})` : ""}`
+        : "down",
+    listener.listening && !health
+      ? "ops serve --restart"
+      : "ops serve --background (or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`)",
+  );
+
+  if (litemcpBin && bundleDir) {
+    const doctorArgs = [
+      ...litemcpBin.prefixArgs,
+      "doctor",
+      "--dir",
+      bundleDir,
+      "--probe-url",
+      `${SERVE_ORIGIN}/health`,
+      "--json",
+    ];
+    const res = spawnSync(litemcpBin.command, doctorArgs, {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    try {
+      const report = JSON.parse(res.stdout) as {
+        checks?: {
+          id: string;
+          status: "pass" | "warn" | "fail";
+          message: string;
+          remediation?: string;
+        }[];
+      };
+      for (const check of report.checks ?? []) {
+        const ok = check.status === "pass" ? true : check.status === "warn" ? null : false;
+        row("litemcp", check.id, ok, check.message, check.remediation);
+      }
+    } catch (err) {
+      row(
+        "litemcp",
+        `litemcp doctor --dir ${bundleDir}`,
+        false,
+        firstLine(err),
+        `run \`litemcp doctor --dir ${bundleDir}\` directly`,
+      );
+    }
+  }
+
+  let cfg: Config | undefined;
+  try {
+    cfg = loadConfig();
+    const found = existsSync(configPath());
+    row(
+      "config",
+      configPath(),
+      found || null,
+      found ? "loaded" : "missing, using defaults",
+      "ops install",
+    );
+  } catch (err) {
+    row("config", configPath(), false, message(err), `fix the JSON in ${configPath()}`);
+  }
+
+  for (const p of suitePlugins(PLUGINS_DIR, cfg?.suite.disabledPlugins ?? [])) {
+    row(
+      "plugins",
+      p.name,
+      p.enabled || null,
+      p.enabled ? p.version : "disabled in config",
+      "enable it with control_plugin_set if you want it",
+    );
+  }
+
+  const probeCfg: Config | undefined = cfg && {
+    ...cfg,
+    execution: { ...cfg.execution, timeoutMs: PROBE_TIMEOUT_MS },
+  };
+
+  rows.push(
+    ...(await Promise.all(providerPlugins().map((p) => checkProvider(p, cfg, probeCfg)))).flat(),
+  );
+
+  const ok = !rows.some((r) => r.status === "FAIL");
+  if (jsonFlag) {
+    console.log(JSON.stringify({ ok, rows }, null, 2));
+  } else {
+    console.table(rows.map(({ fix: _fix, ...r }) => r));
+    const fixes = [...new Set(rows.flatMap((r) => (r.fix ? [`${r.status}  ${r.fix}`] : [])))];
+    if (fixes.length) console.log(`\nTo fix:\n${fixes.map((f) => `  ${f}`).join("\n")}`);
+  }
+  process.exitCode = ok ? 0 : 1;
 }
-process.exitCode = ok ? 0 : 1;
+
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+  await main();
+}

@@ -28,9 +28,9 @@ This conversation is **not** confidential or privileged. Prefer Inhouse for lega
 
 ## Setup
 
-Follow `inhouse-setup` (`node plugins/ops-inhouse/login.ts` from the suite checkout, then quit/reopen your harness). Call `inhouse_status` / `inhouse_whoami`. Never ask for a token in chat.
+Follow `inhouse-setup` (`ops inhouse login` in the terminal, or `ops inhouse status` to inspect readiness). Credentials saved to `~/.ops/inhouse.token` take effect immediately with no harness or read-hub restart. Call `inhouse_status` / `inhouse_whoami`. Never ask for a token in chat.
 
-The official Cursor `user-inhouse` connector is separate (Clerk OAuth). Prefer ops-inhouse when its tools are loaded; use the connector only for flows the HTTP/websocket client does not cover. Connector chats expose **Documents** via `get_document`, not chat bubbles.
+A separate hosted `user-inhouse` MCP connector (if configured in your harness via Clerk OAuth) is independent of `ops-inhouse`. Prefer `ops-inhouse` when its tools are loaded; use a hosted connector only for flows the HTTP/websocket client does not cover. Hosted connector chats expose **Documents** via `get_document`, not chat bubbles.
 
 ## Pipeline (matter execute)
 
