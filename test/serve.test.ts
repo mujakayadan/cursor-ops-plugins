@@ -145,14 +145,35 @@ describe("litemcp unified read hub", () => {
     assert.equal(await stopServer(500), true);
     assert.ok(calledUrls.some((u) => u.endsWith("/shutdown")));
 
-    // Falls back to SIGTERM when /shutdown leaves a stale PID running.
+    // Never kills a server that explicitly rejects our credentials (keeps test tokens safe).
+    const deniedKills: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/shutdown")) return new Response("unauthorized", { status: 401 });
+        return new Response(JSON.stringify({ pid: 98764 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    assert.equal(
+      await stopServer(250, (pid) => {
+        deniedKills.push(pid);
+      }),
+      false,
+    );
+    assert.deepEqual(deniedKills, []);
+
+    // Falls back to SIGTERM when /shutdown is unsupported (e.g. legacy listener returning 404).
     let staleAlive = true;
     const killed: number[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL | Request) => {
         const url = typeof input === "string" ? input : input.toString();
-        if (url.endsWith("/shutdown")) return new Response("unauthorized", { status: 401 });
+        if (url.endsWith("/shutdown")) return new Response("not found", { status: 404 });
         if (staleAlive) {
           return new Response(JSON.stringify({ pid: 98765 }), {
             status: 200,
