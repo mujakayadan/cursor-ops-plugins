@@ -6,7 +6,13 @@ import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
 import control from "../plugins/ops-control/provider.ts";
 import { REPO_ROOT } from "./lib.ts";
-import { ensureServer, serveCommandArgs, serveLogPath, stopServer } from "./serve-client.ts";
+import {
+  ensureServer,
+  hubListenerPid,
+  serveCommandArgs,
+  serveLogPath,
+  stopServer,
+} from "./serve-client.ts";
 import { worktree } from "./worktree.ts";
 
 const USAGE = `ops — manage the tickit plugin suite from the terminal
@@ -65,9 +71,13 @@ async function status(): Promise<number> {
   console.log(
     `harness ${s.harness.active ?? "terminal"}${compiled ? `; compiled: ${compiled}` : ""}`,
   );
-  console.log(
-    `server  ${server.running ? `${server.url} pid ${server.pid} (${server.servers?.length ?? 0} servers)` : `down. ${server.fix}`}`,
-  );
+  const listener = server.running ? { listening: true } : await hubListenerPid(300);
+  const serverDetail = server.running
+    ? `${server.url} pid ${server.pid} (${server.servers?.length ?? 0} servers)`
+    : listener.listening
+      ? `occupied on ${server.url}${listener.pid ? ` (pid ${listener.pid})` : ""}; run \`ops serve --restart\``
+      : `down. ${server.fix}`;
+  console.log(`server  ${serverDetail}`);
   const lenses = Object.entries(s.review.lenses)
     .map(([id, on]) => `${id}${on ? "" : " (off)"}`)
     .join(", ");
