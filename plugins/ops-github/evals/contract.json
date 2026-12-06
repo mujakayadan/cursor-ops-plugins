@@ -14,5 +14,9 @@
   { "name": "pr edit requires at least one change", "tool": "github_pr_edit", "server": "write", "arguments": { "repo": "acme/app", "number": 1 }, "expectError": "at least one field" },
   { "name": "branch delete refuses environment branches", "tool": "github_branch_delete", "server": "write", "arguments": { "repo": "acme/app", "branch": "main" }, "expectError": "protected environment branch" },
   { "name": "api gateway rejects non-string query values", "tool": "github_api_get", "server": "read", "arguments": { "path": "repos/acme/app", "query": { "page": 1 } }, "expectError": "must be string" },
-  { "name": "repo create rejects parent traversal in source", "tool": "github_repo_create", "server": "write", "arguments": { "name": "app", "visibility": "private", "source": "/tmp/../etc/repo" }, "expectError": "must not contain '..'" }
+  { "name": "repo create rejects parent traversal in source", "tool": "github_repo_create", "server": "write", "arguments": { "name": "app", "visibility": "private", "source": "/tmp/../etc/repo" }, "expectError": "must not contain '..'" },
+  { "name": "repo edit requires at least one field", "tool": "github_repo_edit", "server": "write", "arguments": { "repo": "acme/app" }, "expectError": "at least one field" },
+  { "name": "repo edit rejects combining topics with addTopics", "tool": "github_repo_edit", "server": "write", "arguments": { "repo": "acme/app", "topics": ["mcp"], "addTopics": ["ts"] }, "expectError": "not both" },
+  { "name": "repo edit rejects invalid homepage scheme", "tool": "github_repo_edit", "server": "write", "arguments": { "repo": "acme/app", "homepage": "javascript:alert(1)" }, "expectError": "http:// or https://" },
+  { "name": "repo edit rejects malformed topic slugs", "tool": "github_repo_edit", "server": "write", "arguments": { "repo": "acme/app", "topics": ["Bad_Topic"] }, "expectError": "Invalid arguments" }
 ]

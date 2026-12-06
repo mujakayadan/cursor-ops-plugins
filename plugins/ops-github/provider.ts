@@ -77,6 +77,82 @@ function encodeBranchPath(branch: string): string {
     .join("/");
 }
 
+const TOPIC_PATTERN = "^[a-z0-9][a-z0-9-]{0,49}$";
+const TOPIC_RE = new RegExp(TOPIC_PATTERN);
+const MAX_REPO_TOPICS = 20;
+
+/** Builds a GitHub repository metadata PATCH payload from optional description and homepage fields. */
+export function buildRepoMetadataPatch(input: {
+  description?: string | undefined;
+  homepage?: string | undefined;
+}): Record<string, string> {
+  const patch: Record<string, string> = {};
+  if (input.description !== undefined) {
+    if (input.description.length > 350) {
+      throw new ToolError("Repository description must be at most 350 characters.");
+    }
+    patch.description = input.description;
+  }
+  if (input.homepage !== undefined) {
+    if (input.homepage === "") {
+      patch.homepage = "";
+    } else {
+      let url: URL;
+      try {
+        url = new URL(input.homepage);
+      } catch {
+        throw new ToolError(`Invalid homepage URL "${input.homepage}".`);
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new ToolError("Homepage URL must use http:// or https://.");
+      }
+      patch.homepage = url.toString();
+    }
+  }
+  return patch;
+}
+
+function assertValidTopic(topic: string): string {
+  if (!TOPIC_RE.test(topic)) {
+    throw new ToolError(
+      `Invalid GitHub topic "${topic}": use lowercase letters, digits, and hyphens (1-50 chars).`,
+    );
+  }
+  return topic;
+}
+
+/** Resolves the target topic list for replace (`topics`) or incremental (`addTopics`/`removeTopics`) updates. */
+export function resolveRepoTopics(
+  input: {
+    topics?: string[] | undefined;
+    addTopics?: string[] | undefined;
+    removeTopics?: string[] | undefined;
+  },
+  current: readonly string[] = [],
+): string[] {
+  if (
+    input.topics !== undefined &&
+    (input.addTopics !== undefined || input.removeTopics !== undefined)
+  ) {
+    throw new ToolError(
+      "Pass either 'topics' to replace all topics or 'addTopics'/'removeTopics' to modify existing ones, not both.",
+    );
+  }
+  let next: string[];
+  if (input.topics !== undefined) {
+    next = [...new Set(input.topics.map(assertValidTopic))];
+  } else {
+    const removeSet = new Set((input.removeTopics ?? []).map(assertValidTopic));
+    const kept = current.filter((t) => !removeSet.has(t));
+    const added = (input.addTopics ?? []).map(assertValidTopic);
+    next = [...new Set([...kept, ...added])];
+  }
+  if (next.length > MAX_REPO_TOPICS) {
+    throw new ToolError(`GitHub allows at most ${MAX_REPO_TOPICS} topics per repository.`);
+  }
+  return next;
+}
+
 /** Builds a GitHub pull-request PATCH payload from optional edit fields. */
 export function buildPrPatch(input: {
   base?: string | undefined;
@@ -566,7 +642,8 @@ const tools = [
     name: "github_repo_view",
     title: "View repository",
     tier: "read",
-    description: "Repository metadata: default branch, visibility, description, archive state.",
+    description:
+      "Repository metadata: default branch, visibility, description, homepage, topics, archive state.",
     input: obj({ repo }, ["repo"]),
     scope: ownerScope,
     run: (a, { cli }) =>
@@ -576,7 +653,7 @@ const tools = [
           "view",
           a.repo,
           "--json",
-          "name,owner,description,defaultBranchRef,visibility,isArchived,pushedAt,url",
+          "name,owner,description,homepageUrl,repositoryTopics,defaultBranchRef,visibility,isArchived,pushedAt,url",
         ],
         { parse: "json" },
       ),
@@ -1393,6 +1470,108 @@ const tools = [
         defaultBranch: target,
         previousDefaultBranch: info.default_branch,
         changed: true,
+      };
+    },
+  }),
+
+  tool({
+    name: "github_repo_edit",
+    title: "Edit repository metadata",
+    tier: "write",
+    description:
+      "Update a repository's About description, homepage URL, or topics (replace via `topics`, or add/remove via `addTopics`/`removeTopics`).",
+    input: obj(
+      {
+        repo,
+        description: str("Short repository description (empty string clears).", { maxLength: 350 }),
+        homepage: str("Homepage URL (https:// or http://, empty string clears).", {
+          maxLength: 500,
+        }),
+        topics: list(
+          str("GitHub topic slug (lowercase letters, digits, hyphens).", {
+            pattern: TOPIC_PATTERN,
+          }),
+          "Replace all repository topics (max 20).",
+          { maxItems: MAX_REPO_TOPICS },
+        ),
+        addTopics: list(
+          str("Topic slug to add.", { pattern: TOPIC_PATTERN }),
+          "Add topics while preserving existing ones.",
+          { minItems: 1, maxItems: MAX_REPO_TOPICS },
+        ),
+        removeTopics: list(
+          str("Topic slug to remove.", { pattern: TOPIC_PATTERN }),
+          "Remove topics while preserving the rest.",
+          { minItems: 1, maxItems: MAX_REPO_TOPICS },
+        ),
+      },
+      ["repo"],
+    ),
+    scope: ownerScope,
+    summarize: (a) => {
+      const parts = [
+        a.description !== undefined ? "description" : "",
+        a.homepage !== undefined ? "homepage" : "",
+        a.topics !== undefined ? `topics (${a.topics.length})` : "",
+        a.addTopics?.length ? `+topics (${a.addTopics.length})` : "",
+        a.removeTopics?.length ? `-topics (${a.removeTopics.length})` : "",
+      ].filter(Boolean);
+      return `${a.repo}: edit ${parts.join(", ") || "metadata"}`;
+    },
+    run: async (a, { cli }) => {
+      const hasTopicEdit =
+        a.topics !== undefined || a.addTopics !== undefined || a.removeTopics !== undefined;
+      const patch = buildRepoMetadataPatch({ description: a.description, homepage: a.homepage });
+      if (!Object.keys(patch).length && !hasTopicEdit) {
+        throw new ToolError(
+          "Provide at least one field to update (description, homepage, topics, addTopics, or removeTopics).",
+        );
+      }
+      if (a.topics !== undefined) {
+        resolveRepoTopics({
+          topics: a.topics,
+          addTopics: a.addTopics,
+          removeTopics: a.removeTopics,
+        });
+      }
+      let metaRes: { description?: string | null; homepage?: string | null } | undefined;
+      if (Object.keys(patch).length) {
+        metaRes = await cli<{ description?: string | null; homepage?: string | null }>(
+          ["api", "-X", "PATCH", `repos/${a.repo}`, "--input", "-"],
+          {
+            input: JSON.stringify(patch),
+            parse: "json",
+          },
+        );
+      }
+      let nextTopics: string[] | undefined;
+      if (hasTopicEdit) {
+        let current: string[] = [];
+        if (a.topics === undefined) {
+          const existing = await cli<{ names?: string[] }>(["api", `repos/${a.repo}/topics`], {
+            parse: "json",
+          });
+          current = Array.isArray(existing.names) ? existing.names : [];
+        }
+        const names = resolveRepoTopics(
+          { topics: a.topics, addTopics: a.addTopics, removeTopics: a.removeTopics },
+          current,
+        );
+        const putRes = await cli<{ names?: string[] }>(
+          ["api", "-X", "PUT", `repos/${a.repo}/topics`, "--input", "-"],
+          {
+            input: JSON.stringify({ names }),
+            parse: "json",
+          },
+        );
+        nextTopics = Array.isArray(putRes.names) ? putRes.names : names;
+      }
+      return {
+        repo: a.repo,
+        ...(metaRes
+          ? { description: metaRes.description ?? "", homepage: metaRes.homepage ?? "" }
+          : {}),
+        ...(nextTopics !== undefined ? { topics: nextTopics } : {}),
       };
     },
   }),
