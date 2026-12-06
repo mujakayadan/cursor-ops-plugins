@@ -156,6 +156,8 @@ interface PresignResponse {
   storage_id?: string;
   id?: string;
   attachment_id?: string;
+  /** S3 browser POST policy fields when present; upload with multipart POST, not PUT. */
+  upload_fields?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -178,7 +180,43 @@ function pickStorageId(data: PresignResponse): string {
   return id;
 }
 
-/** Presign, PUT bytes, complete. Returns storage id and file name. */
+async function uploadPresignedBytes(
+  uploadUrl: string,
+  bytes: Uint8Array,
+  fileName: string,
+  fields: Record<string, string> | undefined,
+): Promise<void> {
+  const entries = fields && typeof fields === "object" ? Object.entries(fields) : [];
+  if (entries.length > 0) {
+    const form = new FormData();
+    for (const [key, value] of entries) {
+      form.append(key, String(value));
+    }
+    // S3 POST policies require the file field after policy form fields.
+    form.append("file", new Blob([new Uint8Array(bytes)]), fileName);
+    const res = await fetch(uploadUrl, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    }).catch((err: Error) => {
+      throw new ToolError(`upload POST failed: ${err.message}`);
+    });
+    if (!res.ok) throw new ToolError(`upload returned ${res.status}`);
+    return;
+  }
+
+  const res = await fetch(uploadUrl, {
+    method: "PUT",
+    body: new Uint8Array(bytes),
+    headers: { "Content-Type": "application/octet-stream" },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  }).catch((err: Error) => {
+    throw new ToolError(`upload PUT failed: ${err.message}`);
+  });
+  if (!res.ok) throw new ToolError(`upload returned ${res.status}`);
+}
+
+/** Presign, upload bytes (S3 POST policy or PUT), complete. Returns storage id and file name. */
 export async function uploadFile(
   absolutePath: string,
   name: string | undefined,
@@ -203,21 +241,12 @@ export async function uploadFile(
     { file_name: fileName },
     env,
   );
-  const data = "data" in raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
-  const uploadUrl = pickUploadUrl(data as PresignResponse);
-  const storageId = pickStorageId(data as PresignResponse);
-  const bytes = readFileSync(real);
-  const put = await fetch(uploadUrl, {
-    method: "PUT",
-    body: bytes,
-    headers: { "Content-Type": "application/octet-stream" },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  }).catch((err: Error) => {
-    throw new ToolError(`upload PUT failed: ${err.message}`);
-  });
-  if (!put.ok) {
-    throw new ToolError(`upload PUT returned ${put.status}`);
-  }
+  const data = (
+    "data" in raw && raw.data && typeof raw.data === "object" ? raw.data : raw
+  ) as PresignResponse;
+  const uploadUrl = pickUploadUrl(data);
+  const storageId = pickStorageId(data);
+  await uploadPresignedBytes(uploadUrl, readFileSync(real), fileName, data.upload_fields);
   await api("POST", `/api/attachments/${encodeURIComponent(storageId)}/complete`, null, env);
   return { storageId, name: fileName, bytes: st.size };
 }

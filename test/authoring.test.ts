@@ -192,4 +192,33 @@ describe("cli shims", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.runIf(process.platform === "win32")(
+    "unwraps pnpm shims targeting TypeScript entry points",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "ops-ts-shim-"));
+      const pathBefore = process.env.PATH;
+      try {
+        mkdirSync(join(dir, "global", "node_modules", "fake-ts-cli", "src"), { recursive: true });
+        writeFileSync(join(dir, "global", "node_modules", "fake-ts-cli", "src", "cli.ts"), "");
+        // Match real pnpm link shims where entry lives under `%~dp0\..\global\...`.
+        mkdirSync(join(dir, "bin"), { recursive: true });
+        writeFileSync(
+          join(dir, "bin", "ops-fake-ts-shim.cmd"),
+          ["@SETLOCAL", 'node "%~dp0\\..\\global\\node_modules\\fake-ts-cli\\src\\cli.ts" %*'].join(
+            "\r\n",
+          ),
+        );
+        process.env.PATH = `${join(dir, "bin")}${delimiter}${pathBefore ?? ""}`;
+        const bin = resolveBinary("ops-fake-ts-shim");
+        assert.equal(
+          bin.prefixArgs[0],
+          join(dir, "global", "node_modules", "fake-ts-cli", "src", "cli.ts"),
+        );
+      } finally {
+        process.env.PATH = pathBefore;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

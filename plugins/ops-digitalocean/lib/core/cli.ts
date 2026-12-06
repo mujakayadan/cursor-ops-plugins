@@ -44,12 +44,12 @@ function candidates(name: string): string[] {
   return [...exts.map((e) => name + e), `${name}.ps1`];
 }
 
-/** Locate a package-manager shim's JS entry point so it can run under node without a shell. */
+/** Locate a package-manager shim's JS or TS entry point so it can run under node without a shell. */
 function shimTarget(shimPath: string): string | null {
   const text = readFileSync(shimPath, "utf8");
-  // pnpm and npm shims launch `<shim dir>/<path>.js`; NODE_PATH lines also mention node_modules.
-  const anchored = text.match(/(?:%~dp0|%dp0%|\$basedir)[\\/]([^"'\s;%$]+?\.[cm]?js)\b/);
-  const loose = text.match(/node_modules[\\/][^"'\s$;]+?\.[cm]?js/);
+  // pnpm and npm shims launch `<shim dir>/<path>.{js,ts}`; NODE_PATH lines also mention node_modules.
+  const anchored = text.match(/(?:%~dp0|%dp0%|\$basedir)[\\/]([^"'\s;%$]+?\.[cm]?[jt]s)\b/);
+  const loose = text.match(/node_modules[\\/][^"'\s$;]+?\.[cm]?[jt]s/);
   for (const rel of [anchored?.[1], loose?.[0]]) {
     if (!rel) continue;
     const target = resolve(dirname(shimPath), rel);
@@ -130,7 +130,7 @@ function windowsInstallDirs(name: string): string[] {
 /**
  * Resolve a binary from the suite's tools directory, then PATH, then on Windows the PATH stored in
  * the registry and the install folders of installers that skip PATH. Commands never go through a
- * shell, so .cmd/.ps1 shims are unwrapped into `node <entry.js>`.
+ * shell, so .cmd/.ps1 shims are unwrapped into `node <entry>`.
  */
 export function resolveBinary(name: string): ResolvedBinary {
   const cached = resolved.get(name);

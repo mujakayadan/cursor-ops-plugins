@@ -6,7 +6,7 @@ import { SERVE_TOKEN_ENV, serveHealth, serveToken } from "../packages/core/suite
 import type { Provider } from "../packages/core/types.ts";
 import defaultHubBuilder, { buildHubHandlers } from "../scripts/hub.ts";
 import { PLUGINS_DIR, providerPlugins, REPO_ROOT } from "../scripts/lib.ts";
-import { serveCommandArgs } from "../scripts/serve-client.ts";
+import { hubListenerPid, serveCommandArgs, stopServer } from "../scripts/serve-client.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -117,5 +117,77 @@ describe("litemcp unified read hub", () => {
       "--token-file",
       "/ops/serve.token",
     ]);
+  });
+
+  it("stops any listener on the hub port even when /health is non-canonical", async () => {
+    process.env[SERVE_TOKEN_ENV] = "tok";
+    let up = true;
+    const calledUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        calledUrls.push(url);
+        if (url.endsWith("/shutdown")) {
+          up = false;
+          return new Response("bye", { status: 200 });
+        }
+        if (up) {
+          return new Response(JSON.stringify({ pid: 46236, providers: ["github"] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+    assert.deepEqual(await hubListenerPid(200), { listening: true, pid: 46236 });
+    assert.equal(await stopServer(500), true);
+    assert.ok(calledUrls.some((u) => u.endsWith("/shutdown")));
+
+    // Never kills a server that explicitly rejects our credentials (keeps test tokens safe).
+    const deniedKills: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/shutdown")) return new Response("unauthorized", { status: 401 });
+        return new Response(JSON.stringify({ pid: 98764 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    assert.equal(
+      await stopServer(250, (pid) => {
+        deniedKills.push(pid);
+      }),
+      false,
+    );
+    assert.deepEqual(deniedKills, []);
+
+    // Falls back to SIGTERM when /shutdown is unsupported (e.g. legacy listener returning 404).
+    let staleAlive = true;
+    const killed: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/shutdown")) return new Response("not found", { status: 404 });
+        if (staleAlive) {
+          return new Response(JSON.stringify({ pid: 98765 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+    const stopped = await stopServer(250, (pid) => {
+      killed.push(pid);
+      staleAlive = false;
+    });
+    assert.equal(stopped, true);
+    assert.deepEqual(killed, [98765]);
   });
 });

@@ -96,6 +96,18 @@
     }
   },
   {
+    "name": "repo metadata edit asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_edit",
+      "toolInput": "{\"repo\":\"acme/app\",\"description\":\"Updated toolkit\",\"addTopics\":[\"mcp\"]}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
     "name": "branch delete asks for approval",
     "event": "beforeMcp",
     "input": {

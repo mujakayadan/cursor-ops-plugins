@@ -15,11 +15,13 @@ import github, {
   assertChecksGreen,
   assertValidBranchName,
   buildPrPatch,
+  buildRepoMetadataPatch,
   mergeMethodFor,
   parseGitHubRemote,
   planKeyOf,
   prepareSeedSource,
   resolveKeys,
+  resolveRepoTopics,
   rulesetFor,
   updatedBody,
 } from "../plugins/ops-github/provider.ts";
@@ -30,6 +32,7 @@ import google, {
 import {
   buildAddMessageFrame,
   inhouseStatus,
+  uploadFile,
   websocketBase,
 } from "../plugins/ops-inhouse/client.ts";
 import inhouse from "../plugins/ops-inhouse/provider.ts";
@@ -459,6 +462,62 @@ describe("inhouse status", () => {
       trigger_ws_message_id: "abc123",
     });
   });
+
+  it("uploads via multipart POST when upload_fields exist and PUT otherwise", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "inhouse-upload-"));
+    const sample = join(dir, "evidence.txt");
+    writeFileSync(sample, "hello attachment");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      OPS_HOME: join(dir, "ops-home"),
+      INHOUSE_ACCESS_TOKEN: "tok",
+    };
+    const origFetch = globalThis.fetch;
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    let withFields = true;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body });
+      if (url.endsWith("/api/get-presigned-upload-url")) {
+        return new Response(
+          JSON.stringify({
+            url: "https://s3.example.test/bucket",
+            storage_id: "stor-9",
+            ...(withFields ? { upload_fields: { key: "uploads/k", policy: "p" } } : {}),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://s3.example.test/bucket") {
+        return new Response(null, { status: method === "POST" ? 204 : 200 });
+      }
+      if (url.endsWith("/api/attachments/stor-9/complete")) {
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const postRes = await uploadFile(sample, undefined, env);
+      assert.deepEqual(postRes, { storageId: "stor-9", name: "evidence.txt", bytes: 16 });
+      assert.equal(calls[1]?.method, "POST");
+      const uploadBody = calls[1]?.body;
+      assert.ok(uploadBody instanceof FormData);
+      const keys = [...uploadBody.keys()];
+      assert.deepEqual(keys, ["key", "policy", "file"]);
+
+      calls.length = 0;
+      withFields = false;
+      const putRes = await uploadFile(sample, "renamed.txt", env);
+      assert.deepEqual(putRes, { storageId: "stor-9", name: "renamed.txt", bytes: 16 });
+      assert.equal(calls[1]?.method, "PUT");
+    } finally {
+      globalThis.fetch = origFetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("github empty-repo bootstrap", () => {
@@ -705,5 +764,73 @@ describe("github PR edit, default branch, and merged branch delete", () => {
       status: "identical",
     });
     assert.deepEqual(deletedPaths, ["repos/acme/app/git/refs/heads/master"]);
+  });
+
+  it("edits repository description, homepage, and topics", async () => {
+    assert.deepEqual(
+      buildRepoMetadataPatch({ description: "New desc", homepage: "https://example.com" }),
+      { description: "New desc", homepage: "https://example.com/" },
+    );
+    assert.deepEqual(buildRepoMetadataPatch({ homepage: "" }), { homepage: "" });
+    assert.throws(
+      () => buildRepoMetadataPatch({ homepage: "ftp://example.com" }),
+      /http:\/\/ or https:\/\//,
+    );
+    assert.deepEqual(
+      resolveRepoTopics({ addTopics: ["mcp", "ts"], removeTopics: ["legacy"] }, [
+        "legacy",
+        "agents",
+      ]),
+      ["agents", "mcp", "ts"],
+    );
+    assert.throws(
+      () => resolveRepoTopics({ topics: Array.from({ length: 21 }, (_, i) => `topic-${i}`) }),
+      /at most 20 topics/,
+    );
+
+    const tool = github.tools.find((t) => t.name === "github_repo_edit");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const calls: { args: string[]; input?: string | undefined }[] = [];
+    const cli = (async (args: string[], opts?: { input?: string }) => {
+      calls.push({ args, input: opts?.input });
+      if (args[1] === "-X" && args[2] === "PATCH") {
+        const body = JSON.parse(opts?.input ?? "{}") as { description?: string; homepage?: string };
+        return { description: body.description ?? null, homepage: body.homepage ?? null };
+      }
+      if (args[1] === "repos/acme/app/topics") return { names: ["agents", "legacy"] };
+      if (args[1] === "-X" && args[2] === "PUT") {
+        return JSON.parse(opts?.input ?? "{}") as { names: string[] };
+      }
+      return {};
+    }) as unknown as Cli;
+
+    const merged = await run(
+      {
+        repo: "acme/app",
+        description: "Canonical toolkit",
+        addTopics: ["mcp"],
+        removeTopics: ["legacy"],
+      },
+      { cli } as unknown as ToolContext,
+    );
+    assert.deepEqual(merged, {
+      repo: "acme/app",
+      description: "Canonical toolkit",
+      homepage: "",
+      topics: ["agents", "mcp"],
+    });
+    assert.deepEqual(calls[0]?.args, ["api", "-X", "PATCH", "repos/acme/app", "--input", "-"]);
+    assert.deepEqual(calls[2]?.args, ["api", "-X", "PUT", "repos/acme/app/topics", "--input", "-"]);
+    assert.equal(calls[2]?.input, '{"names":["agents","mcp"]}');
+
+    calls.length = 0;
+    const replaced = await run({ repo: "acme/app", topics: ["litemcp", "tickit"] }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(replaced, { repo: "acme/app", topics: ["litemcp", "tickit"] });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.args, ["api", "-X", "PUT", "repos/acme/app/topics", "--input", "-"]);
   });
 });
