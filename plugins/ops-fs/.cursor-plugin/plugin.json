@@ -1,0 +1,18 @@
+{
+  "name": "ops-fs",
+  "displayName": "Ops: Filesystem",
+  "version": "1.13.0",
+  "description": "Read-only local filesystem tree index in SQLite + FTS5 under ~/.ops/fs/index.sqlite with three-state folder labels (root, project, skip/noise), incremental mtime/size scanning, lazy metadata enrichment, and strict secret-safety.",
+  "author": {
+    "name": "Muja Kayadan"
+  },
+  "license": "MIT",
+  "keywords": [
+    "filesystem",
+    "tree",
+    "index",
+    "sqlite",
+    "fts5"
+  ],
+  "category": "developer-tools"
+}
