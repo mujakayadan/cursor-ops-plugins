@@ -1,0 +1,7 @@
+[
+  { "name": "send requires a recipient", "server": "write", "tool": "google_mail_send", "arguments": { "to": [], "subject": "Hi", "body": "x" }, "expectError": "Invalid arguments" },
+  { "name": "send rejects malformed addresses", "server": "write", "tool": "google_mail_send", "arguments": { "to": ["Ana <ana@example.com>"], "subject": "Hi", "body": "x" }, "expectError": "Invalid arguments" },
+  { "name": "send rejects unknown arguments", "server": "write", "tool": "google_mail_send", "arguments": { "to": ["ana@example.com"], "subject": "Hi", "body": "x", "extra": true }, "expectError": "is not allowed" },
+  { "name": "drive mkdir rejects flag injection", "server": "write", "tool": "google_drive_mkdir", "arguments": { "name": "--force" }, "expectError": "must not start with" },
+  { "name": "mail get rejects flag injection", "server": "read", "tool": "google_mail_get", "arguments": { "id": "--help" }, "expectError": "must not start with" }
+]

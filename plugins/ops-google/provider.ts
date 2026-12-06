@@ -1,4 +1,14 @@
-import { bool, int, list, obj, oneOf, str, ToolError, tool } from "./lib/core/schema-helpers.ts";
+import {
+  bool,
+  int,
+  list,
+  notFlag,
+  obj,
+  oneOf,
+  str,
+  ToolError,
+  tool,
+} from "./lib/core/schema-helpers.ts";
 import type { Cli, JsonObject, Provider, ProviderConfig, ShellRule } from "./lib/core/types.ts";
 
 // ---------- helpers ----------
@@ -182,7 +192,12 @@ const tools = [
       ["query"],
     ),
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["gmail", "search", a.query, "--max", String(a.max)], true),
+      withAccount(
+        a.account,
+        ctx,
+        ["gmail", "search", notFlag(a.query, "query"), "--max", String(a.max)],
+        true,
+      ),
   }),
   tool({
     name: "google_mail_get",
@@ -198,7 +213,12 @@ const tools = [
       ["id"],
     ),
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["gmail", "get", a.id, "--sanitize-content"], true),
+      withAccount(
+        a.account,
+        ctx,
+        ["gmail", "get", notFlag(a.id, "id"), "--sanitize-content"],
+        true,
+      ),
   }),
   tool({
     name: "google_mail_labels",
@@ -298,7 +318,7 @@ const tools = [
       withAccount(a.account, ctx, [
         "gmail",
         a.replyAll ? "reply-all" : "reply",
-        a.id,
+        notFlag(a.id, "id"),
         "--body",
         a.body,
       ]),
@@ -325,7 +345,7 @@ const tools = [
         await resolveAccount(cli, provider, a.account),
         "gmail",
         "forward",
-        a.id,
+        notFlag(a.id, "id"),
         "--to",
         a.to.join(","),
       ];
@@ -340,7 +360,7 @@ const tools = [
     description: "Move a message to Trash (recoverable). Does not permanently delete.",
     input: obj({ id: googleId("Message"), account: accountOpt }, ["id"]),
     summarize: (a) => `trash message ${a.id.slice(0, 16)}`,
-    run: (a, ctx) => withAccount(a.account, ctx, ["gmail", "trash", a.id]),
+    run: (a, ctx) => withAccount(a.account, ctx, ["gmail", "trash", notFlag(a.id, "id")]),
   }),
   tool({
     name: "google_mail_archive",
@@ -349,7 +369,7 @@ const tools = [
     description: "Remove a message from the inbox (archive).",
     input: obj({ id: googleId("Message"), account: accountOpt }, ["id"]),
     summarize: (a) => `archive message ${a.id.slice(0, 16)}`,
-    run: (a, ctx) => withAccount(a.account, ctx, ["gmail", "archive", a.id]),
+    run: (a, ctx) => withAccount(a.account, ctx, ["gmail", "archive", notFlag(a.id, "id")]),
   }),
   tool({
     name: "google_mail_mark",
@@ -366,7 +386,11 @@ const tools = [
     ),
     summarize: (a) => `mark ${a.id.slice(0, 16)} ${a.read ? "read" : "unread"}`,
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["gmail", a.read === false ? "unread" : "mark-read", a.id]),
+      withAccount(a.account, ctx, [
+        "gmail",
+        a.read === false ? "unread" : "mark-read",
+        notFlag(a.id, "id"),
+      ]),
   }),
 
   // people / contacts
@@ -384,7 +408,12 @@ const tools = [
       ["query"],
     ),
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["contacts", "search", a.query, "--max", String(a.max)], true),
+      withAccount(
+        a.account,
+        ctx,
+        ["contacts", "search", notFlag(a.query, "query"), "--max", String(a.max)],
+        true,
+      ),
   }),
 
   // calendar
@@ -418,7 +447,7 @@ const tools = [
         await resolveAccount(cli, provider, a.account),
         "calendar",
         "events",
-        a.calendarId ?? "primary",
+        notFlag(a.calendarId ?? "primary", "calendarId"),
         "--max",
         String(a.max),
       ];
@@ -444,7 +473,17 @@ const tools = [
       ["id"],
     ),
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["calendar", "event", a.calendarId ?? "primary", a.id], true),
+      withAccount(
+        a.account,
+        ctx,
+        [
+          "calendar",
+          "event",
+          notFlag(a.calendarId ?? "primary", "calendarId"),
+          notFlag(a.id, "id"),
+        ],
+        true,
+      ),
   }),
   tool({
     name: "google_event_create",
@@ -481,7 +520,7 @@ const tools = [
         await resolveAccount(cli, provider, a.account),
         "calendar",
         "create",
-        a.calendarId ?? "primary",
+        notFlag(a.calendarId ?? "primary", "calendarId"),
         "--summary",
         a.summary,
         "--from",
@@ -529,8 +568,8 @@ const tools = [
         await resolveAccount(cli, provider, a.account),
         "calendar",
         "update",
-        a.calendarId ?? "primary",
-        a.id,
+        notFlag(a.calendarId ?? "primary", "calendarId"),
+        notFlag(a.id, "id"),
       ];
       if (a.summary) args.push("--summary", a.summary);
       if (a.from) args.push("--from", a.from);
@@ -564,8 +603,8 @@ const tools = [
       withAccount(a.account, ctx, [
         "calendar",
         "respond",
-        a.calendarId ?? "primary",
-        a.id,
+        notFlag(a.calendarId ?? "primary", "calendarId"),
+        notFlag(a.id, "id"),
         "--status",
         a.response,
       ]),
@@ -591,8 +630,8 @@ const tools = [
       withAccount(a.account, ctx, [
         "calendar",
         "delete",
-        a.calendarId ?? "primary",
-        a.id,
+        notFlag(a.calendarId ?? "primary", "calendarId"),
+        notFlag(a.id, "id"),
         "--force",
       ]),
   }),
@@ -659,7 +698,7 @@ const tools = [
       },
       ["code"],
     ),
-    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "get", a.code], true),
+    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "get", notFlag(a.code, "code")], true),
   }),
   tool({
     name: "google_meet_update",
@@ -675,7 +714,14 @@ const tools = [
       ["code", "access"],
     ),
     summarize: (a) => `set Meet ${a.code} access to ${a.access}`,
-    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "update", a.code, "--access", a.access]),
+    run: (a, ctx) =>
+      withAccount(a.account, ctx, [
+        "meet",
+        "update",
+        notFlag(a.code, "code"),
+        "--access",
+        a.access,
+      ]),
   }),
   tool({
     name: "google_meet_end",
@@ -690,7 +736,7 @@ const tools = [
       ["code"],
     ),
     summarize: (a) => `end Meet ${a.code}`,
-    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "end", a.code]),
+    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "end", notFlag(a.code, "code")]),
   }),
   tool({
     name: "google_meet_history",
@@ -704,7 +750,8 @@ const tools = [
       },
       ["code"],
     ),
-    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "history", a.code], true),
+    run: (a, ctx) =>
+      withAccount(a.account, ctx, ["meet", "history", notFlag(a.code, "code")], true),
   }),
   tool({
     name: "google_meet_participants",
@@ -718,7 +765,8 @@ const tools = [
       },
       ["code"],
     ),
-    run: (a, ctx) => withAccount(a.account, ctx, ["meet", "participants", a.code], true),
+    run: (a, ctx) =>
+      withAccount(a.account, ctx, ["meet", "participants", notFlag(a.code, "code")], true),
   }),
 
   // drive
@@ -759,7 +807,12 @@ const tools = [
       ["query"],
     ),
     run: (a, ctx) =>
-      withAccount(a.account, ctx, ["drive", "search", a.query, "--max", String(a.max)], true),
+      withAccount(
+        a.account,
+        ctx,
+        ["drive", "search", notFlag(a.query, "query"), "--max", String(a.max)],
+        true,
+      ),
   }),
   tool({
     name: "google_drive_get",
@@ -767,7 +820,7 @@ const tools = [
     tier: "read",
     description: "Metadata for a file or folder (name, mimeType, owners, webViewLink).",
     input: obj({ id: googleId("File"), account: accountOpt }, ["id"]),
-    run: (a, ctx) => withAccount(a.account, ctx, ["drive", "get", a.id], true),
+    run: (a, ctx) => withAccount(a.account, ctx, ["drive", "get", notFlag(a.id, "id")], true),
   }),
   tool({
     name: "google_drive_tree",
@@ -812,7 +865,7 @@ const tools = [
         await resolveAccount(cli, provider, a.account),
         "drive",
         "mkdir",
-        a.name,
+        notFlag(a.name, "name"),
       ];
       if (a.parent) args.push("--parent", a.parent);
       return gog(cli, args);
@@ -839,7 +892,7 @@ const tools = [
       withAccount(a.account, ctx, [
         "drive",
         "share",
-        a.id,
+        notFlag(a.id, "id"),
         "--email",
         a.email,
         "--role",
@@ -853,7 +906,7 @@ const tools = [
     description: "Move a file or folder to Drive trash (recoverable).",
     input: obj({ id: googleId("File"), account: accountOpt }, ["id"]),
     summarize: (a) => `trash Drive ${a.id.slice(0, 12)}`,
-    run: (a, ctx) => withAccount(a.account, ctx, ["drive", "delete", a.id]),
+    run: (a, ctx) => withAccount(a.account, ctx, ["drive", "delete", notFlag(a.id, "id")]),
   }),
 ];
 

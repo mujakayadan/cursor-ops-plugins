@@ -1,5 +1,7 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
+import { opsHome } from "./lib/core/config.ts";
+import { isWithinRoot } from "./lib/core/paths.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
 
 const DEFAULT_API = "https://api.inhouse.ai";
@@ -182,13 +184,19 @@ export async function uploadFile(
   name: string | undefined,
   env?: NodeJS.ProcessEnv,
 ): Promise<{ storageId: string; name: string; bytes: number }> {
-  const st = statSync(absolutePath);
+  const real = realpathSync(absolutePath);
+  if (isWithinRoot(real, opsHome())) {
+    throw new ToolError("path must not be under the ops home directory");
+  }
+  const st = statSync(real);
   if (!st.isFile()) throw new ToolError("path is not a file");
   if (st.size > UPLOAD_MAX_BYTES) {
     throw new ToolError(`file larger than ${UPLOAD_MAX_BYTES} bytes`);
   }
-  const fileName = (name?.trim() || basename(absolutePath)).trim();
-  if (!fileName) throw new ToolError("file needs a name");
+  const fileName = (name?.trim() || basename(real)).trim();
+  if (!fileName || /[/\\]/.test(fileName) || fileName.includes("..")) {
+    throw new ToolError("file name must be a plain filename without path separators");
+  }
   const raw = await api<PresignResponse | { data: PresignResponse }>(
     "POST",
     "/api/get-presigned-upload-url",
@@ -198,7 +206,7 @@ export async function uploadFile(
   const data = "data" in raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
   const uploadUrl = pickUploadUrl(data as PresignResponse);
   const storageId = pickStorageId(data as PresignResponse);
-  const bytes = readFileSync(absolutePath);
+  const bytes = readFileSync(real);
   const put = await fetch(uploadUrl, {
     method: "PUT",
     body: bytes,
