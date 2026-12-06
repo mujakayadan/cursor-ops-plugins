@@ -290,7 +290,7 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 
 - **`ops-yarba`:** reads published [YARBA](https://yarba.app) portfolios (`yarba_status`, `yarba_portfolio`) using `YARBA_PORTFOLIO_TOKEN` (`X-Portfolio-Site-Token`).
 - **`ops-rea`:** pins the upstream [REA](https://github.com/morluto/rea) (`rea-agents`) MCP in `plugins/ops-rea/mcp.json`.
-- **`ops-inhouse`:** queries [Inhouse](https://www.inhouse.ai) threads, messages, and document library, uploads evidence (`<= 25 MB`), and posts thread replies using `INHOUSE_ACCESS_TOKEN` (`node plugins/ops-inhouse/login.ts`, see `inhouse-setup`).
+- **`ops-inhouse`:** queries [Inhouse](https://www.inhouse.ai) threads, messages, and document library, uploads evidence (`<= 25 MB`), and posts thread replies using the live token in `~/.ops/inhouse.token` or `INHOUSE_ACCESS_TOKEN` (`ops inhouse login`, `ops inhouse status`, immediate effect with no restart; see `inhouse-setup`).
 
 ## Automatic code review
 

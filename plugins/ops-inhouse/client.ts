@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { opsHome } from "./lib/core/config.ts";
 import { isWithinRoot } from "./lib/core/paths.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
@@ -10,21 +10,311 @@ const REPLY_TIMEOUT_MS = 45_000;
 const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 const REPLY_MAX_CHARS = 16_000;
 const STORAGE_ID_MAX = 20;
+const JWT_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
+const MAX_DATE_MS = 8.64e15;
+
+export type InhouseTokenSource = "env" | "file" | "none";
+
+export interface InhouseTokenMetadata {
+  /** True when the token is a 3-segment base64url JWT with JSON header/payload and valid numeric claims. */
+  valid: boolean;
+  /** True when `exp` is present and at or before the current time. */
+  expired: boolean;
+  /** ISO-8601 UTC timestamp for `exp`, or null when absent/invalid. */
+  expiresAt: string | null;
+  /** Whole seconds remaining until `exp` (negative when expired), or null when `exp` is absent/invalid. */
+  expiresInSeconds: number | null;
+  /** Numeric `exp` claim (Unix seconds), or null. */
+  exp: number | null;
+  /** Numeric `iat` claim (Unix seconds), or null. */
+  iat: number | null;
+  /** Non-empty string `sub` claim, or null. */
+  sub: string | null;
+  /** Validation failure reason when `valid` is false, else null. */
+  reason: string | null;
+}
+
+export interface InhouseTokenResolution {
+  /** True when a valid, non-expired token is available. */
+  ready: boolean;
+  /** Selected token source (`env`, `file`, or `none`). */
+  source: InhouseTokenSource;
+  /** True when `INHOUSE_ACCESS_TOKEN` was present but ignored in favor of a valid/newer token file. */
+  staleEnvIgnored: boolean;
+  /** True when the selected token is expired. */
+  expired: boolean;
+  /** True when a token was present in the selected source but failed JWT validation. */
+  malformed: boolean;
+  /** ISO-8601 UTC timestamp for `exp`, or null. */
+  expiresAt: string | null;
+  /** Whole seconds remaining until `exp`, or null. */
+  expiresInSeconds: number | null;
+  /** Numeric `exp` claim (Unix seconds), or null. */
+  exp: number | null;
+  /** Numeric `iat` claim (Unix seconds), or null. */
+  iat: number | null;
+  /** Non-empty string `sub` claim, or null. */
+  sub: string | null;
+  /** Validation failure reason when `malformed` is true, else null. */
+  reason: string | null;
+  /** Path checked for the live token file. */
+  tokenPath: string;
+}
 
 export interface InhouseStatus {
   ready: boolean;
   host: string | null;
+  source: InhouseTokenSource;
+  expired: boolean;
+  expiresAt: string | null;
+  expiresInSeconds: number | null;
+  staleEnvIgnored: boolean;
 }
 
 interface Endpoint {
   base: string;
   token: string;
   host: string;
+  source: Exclude<InhouseTokenSource, "none">;
 }
 
-function endpoint(env: NodeJS.ProcessEnv = process.env): Endpoint | null {
-  const token = env.INHOUSE_ACCESS_TOKEN?.trim() ?? "";
-  if (!token) return null;
+function resolveOpsHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.OPS_HOME?.trim() || opsHome();
+}
+
+/** Path to the live Inhouse token file (`~/.ops/inhouse.token`, honoring `OPS_HOME`). */
+export function inhouseTokenPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveOpsHome(env), "inhouse.token");
+}
+
+function stripBearer(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.toLowerCase().startsWith("bearer ") ? trimmed.slice(7).trim() : trimmed;
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> | null {
+  // Base64url lengths of 4n+1 cannot represent whole bytes.
+  if (!JWT_SEGMENT_RE.test(segment) || segment.length % 4 === 1) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
+    return isRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function invalidMetadata(reason: string): InhouseTokenMetadata {
+  return {
+    valid: false,
+    expired: false,
+    expiresAt: null,
+    expiresInSeconds: null,
+    exp: null,
+    iat: null,
+    sub: null,
+    reason,
+  };
+}
+
+/**
+ * Decode and validate an Inhouse JWT payload locally (`exp`/`iat`/`sub` metadata only).
+ * Never logs or returns the raw token string.
+ */
+export function inspectInhouseToken(rawToken: string, nowMs = Date.now()): InhouseTokenMetadata {
+  const token = stripBearer(rawToken);
+  if (!token) return invalidMetadata("token is empty");
+
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    return invalidMetadata("token must have 3 base64url JWT segments");
+  }
+  const [headerSeg, payloadSeg, sigSeg] = parts;
+  if (!headerSeg || !payloadSeg || !sigSeg || !JWT_SEGMENT_RE.test(sigSeg)) {
+    return invalidMetadata("token must have 3 valid base64url JWT segments");
+  }
+
+  const header = decodeBase64UrlJson(headerSeg);
+  if (!header) return invalidMetadata("JWT header is not valid base64url JSON");
+  const payload = decodeBase64UrlJson(payloadSeg);
+  if (!payload) return invalidMetadata("JWT payload is not valid base64url JSON");
+
+  let exp: number | null = null;
+  if (payload.exp !== undefined) {
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+      return invalidMetadata("JWT exp claim must be a finite number");
+    }
+    const ms = payload.exp * 1000;
+    if (!Number.isFinite(ms) || Math.abs(ms) > MAX_DATE_MS) {
+      return invalidMetadata("JWT exp claim is out of valid date range");
+    }
+    exp = payload.exp;
+  }
+
+  let iat: number | null = null;
+  if (payload.iat !== undefined) {
+    if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat)) {
+      return invalidMetadata("JWT iat claim must be a finite number");
+    }
+    iat = payload.iat;
+  }
+
+  const sub = optionalString(payload.sub);
+  if (exp === null) {
+    return {
+      valid: true,
+      expired: false,
+      expiresAt: null,
+      expiresInSeconds: null,
+      exp: null,
+      iat,
+      sub,
+      reason: null,
+    };
+  }
+
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const expiresInSeconds = Math.floor(exp - nowSeconds);
+  const expired = exp <= nowSeconds;
+  return {
+    valid: true,
+    expired,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    expiresInSeconds,
+    exp,
+    iat,
+    sub,
+    reason: null,
+  };
+}
+
+function readTokenFile(filePath: string): string {
+  try {
+    return readFileSync(filePath, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function isUsableToken(meta: InhouseTokenMetadata | null): boolean {
+  return Boolean(meta?.valid && !meta.expired);
+}
+
+function isFileNewer(fileMeta: InhouseTokenMetadata, envMeta: InhouseTokenMetadata): boolean {
+  if (fileMeta.iat !== null && envMeta.iat !== null && fileMeta.iat !== envMeta.iat) {
+    return fileMeta.iat > envMeta.iat;
+  }
+  if (fileMeta.exp !== null && envMeta.exp !== null && fileMeta.exp !== envMeta.exp) {
+    return fileMeta.exp > envMeta.exp;
+  }
+  return false;
+}
+
+interface InternalTokenResolution {
+  token: string | null;
+  resolution: InhouseTokenResolution;
+}
+
+function buildResolution(
+  source: InhouseTokenSource,
+  meta: InhouseTokenMetadata | null,
+  staleEnvIgnored: boolean,
+  tokenPath: string,
+): InhouseTokenResolution {
+  if (!meta || source === "none") {
+    return {
+      ready: false,
+      source: "none",
+      staleEnvIgnored: false,
+      expired: false,
+      malformed: false,
+      expiresAt: null,
+      expiresInSeconds: null,
+      exp: null,
+      iat: null,
+      sub: null,
+      reason: null,
+      tokenPath,
+    };
+  }
+  return {
+    ready: meta.valid && !meta.expired,
+    source,
+    staleEnvIgnored,
+    expired: meta.expired,
+    malformed: !meta.valid,
+    expiresAt: meta.expiresAt,
+    expiresInSeconds: meta.expiresInSeconds,
+    exp: meta.exp,
+    iat: meta.iat,
+    sub: meta.sub,
+    reason: meta.reason,
+    tokenPath,
+  };
+}
+
+function resolveAuth(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InternalTokenResolution {
+  const tokenPath = inhouseTokenPath(env);
+  const envClean = stripBearer(env.INHOUSE_ACCESS_TOKEN ?? "");
+  const fileClean = stripBearer(readTokenFile(tokenPath));
+  const envMeta = envClean ? inspectInhouseToken(envClean, nowMs) : null;
+  const fileMeta = fileClean ? inspectInhouseToken(fileClean, nowMs) : null;
+
+  if (!envMeta && !fileMeta) {
+    return { token: null, resolution: buildResolution("none", null, false, tokenPath) };
+  }
+
+  // Prefer a valid file over an expired/malformed or older env token so live logins work without restart.
+  if (
+    fileMeta &&
+    isUsableToken(fileMeta) &&
+    (!isUsableToken(envMeta) || (envMeta !== null && isFileNewer(fileMeta, envMeta)))
+  ) {
+    return {
+      token: fileClean,
+      resolution: buildResolution("file", fileMeta, Boolean(envClean), tokenPath),
+    };
+  }
+
+  if (isUsableToken(envMeta)) {
+    return {
+      token: envClean,
+      resolution: buildResolution("env", envMeta, false, tokenPath),
+    };
+  }
+
+  if (envMeta && fileMeta) {
+    if ((!envMeta.valid && fileMeta.valid) || isFileNewer(fileMeta, envMeta)) {
+      return {
+        token: null,
+        resolution: buildResolution("file", fileMeta, false, tokenPath),
+      };
+    }
+    return {
+      token: null,
+      resolution: buildResolution("env", envMeta, false, tokenPath),
+    };
+  }
+
+  if (fileMeta) {
+    return { token: null, resolution: buildResolution("file", fileMeta, false, tokenPath) };
+  }
+  return { token: null, resolution: buildResolution("env", envMeta, false, tokenPath) };
+}
+
+/**
+ * Resolve the active Inhouse token source and JWT metadata per call without returning the raw token.
+ */
+export function resolveInhouseToken(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InhouseTokenResolution {
+  return resolveAuth(env, nowMs).resolution;
+}
+
+function parseApiUrl(env: NodeJS.ProcessEnv): URL {
   const raw = env.INHOUSE_API_URL?.trim() || DEFAULT_API;
   let url: URL;
   try {
@@ -36,16 +326,67 @@ function endpoint(env: NodeJS.ProcessEnv = process.env): Endpoint | null {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
     throw new ToolError("INHOUSE_API_URL must be https, or http on localhost");
   }
-  return { base: url.origin.replace(/\/$/, ""), token, host: url.host };
+  return url;
 }
 
-export function inhouseStatus(env: NodeJS.ProcessEnv = process.env): InhouseStatus {
-  try {
-    const ep = endpoint(env);
-    return { ready: Boolean(ep), host: ep?.host ?? null };
-  } catch {
-    return { ready: false, host: null };
+function authRemediation(source: InhouseTokenSource): string {
+  const staleHint =
+    source === "env" || source === "file"
+      ? " If INHOUSE_ACCESS_TOKEN is set in a parent process environment, `ops inhouse login` writes a newer ~/.ops/inhouse.token that overrides stale env tokens automatically (or unset INHOUSE_ACCESS_TOKEN)."
+      : "";
+  return `Run \`ops inhouse login\` in your terminal to save a fresh token to ~/.ops/inhouse.token (takes effect immediately, no restart needed).${staleHint} Never paste the token into chat.`;
+}
+
+function requireEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoint {
+  const url = parseApiUrl(env);
+  const { token, resolution } = resolveAuth(env);
+  if (resolution.source === "none") {
+    throw new ToolError(`Inhouse is not signed in. ${authRemediation("none")}`);
   }
+  const sourceLabel = resolution.source === "env" ? "INHOUSE_ACCESS_TOKEN" : "~/.ops/inhouse.token";
+  if (resolution.expired) {
+    const at = resolution.expiresAt ? ` at ${resolution.expiresAt}` : "";
+    throw new ToolError(
+      `Inhouse token from ${sourceLabel} expired${at}. ${authRemediation(resolution.source)}`,
+    );
+  }
+  if (resolution.malformed || !token) {
+    const why = resolution.reason ? ` (${resolution.reason})` : "";
+    throw new ToolError(
+      `Inhouse token from ${sourceLabel} is malformed${why}. ${authRemediation(resolution.source)}`,
+    );
+  }
+  return {
+    base: url.origin.replace(/\/$/, ""),
+    token,
+    host: url.host,
+    source: resolution.source,
+  };
+}
+
+export function inhouseStatus(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InhouseStatus {
+  const res = resolveInhouseToken(env, nowMs);
+  let host: string | null = null;
+  let validUrl = true;
+  if (res.source !== "none") {
+    try {
+      host = parseApiUrl(env).host;
+    } catch {
+      validUrl = false;
+    }
+  }
+  return {
+    ready: validUrl && res.ready,
+    host,
+    source: res.source,
+    expired: res.expired,
+    expiresAt: res.expiresAt,
+    expiresInSeconds: res.expiresInSeconds,
+    staleEnvIgnored: res.staleEnvIgnored,
+  };
 }
 
 async function api<T>(
@@ -54,12 +395,7 @@ async function api<T>(
   body?: unknown,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<T> {
-  const ep = endpoint(env);
-  if (!ep) {
-    throw new ToolError(
-      "Set INHOUSE_ACCESS_TOKEN to a Bearer access token from a signed-in Inhouse session. Do not paste the token into chat.",
-    );
-  }
+  const ep = requireEndpoint(env);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${ep.token}`,
     Accept: "application/json",
@@ -92,9 +428,11 @@ async function api<T>(
         : typeof data === "string"
           ? data
           : text.slice(0, 200);
-    throw new ToolError(
-      `${ep.host} ${method} ${path} returned ${res.status}${detail ? `: ${detail}` : ""}`,
-    );
+    const baseMsg = `${ep.host} ${method} ${path} returned ${res.status}${detail ? `: ${detail}` : ""}`;
+    if (res.status === 401 || res.status === 403) {
+      throw new ToolError(`${baseMsg}. ${authRemediation(ep.source)}`);
+    }
+    throw new ToolError(baseMsg);
   }
   return data as T;
 }
@@ -223,7 +561,7 @@ export async function uploadFile(
   env?: NodeJS.ProcessEnv,
 ): Promise<{ storageId: string; name: string; bytes: number }> {
   const real = realpathSync(absolutePath);
-  if (isWithinRoot(real, opsHome())) {
+  if (isWithinRoot(real, opsHome()) || isWithinRoot(real, resolveOpsHome(env))) {
     throw new ToolError("path must not be under the ops home directory");
   }
   const st = statSync(real);
@@ -351,12 +689,7 @@ export async function replyToThread(
     throw new ToolError(`at most ${STORAGE_ID_MAX} reference_doc_storage_ids`);
   }
 
-  const ep = endpoint(env);
-  if (!ep) {
-    throw new ToolError(
-      "Set INHOUSE_ACCESS_TOKEN to a Bearer access token from a signed-in Inhouse session. Do not paste the token into chat.",
-    );
-  }
+  const ep = requireEndpoint(env);
   if (typeof WebSocket === "undefined") {
     throw new ToolError("WebSocket is not available in this Node runtime");
   }
@@ -430,7 +763,10 @@ export async function replyToThread(
         typeof data.trigger_ws_message_id === "string" ? data.trigger_ws_message_id : "";
       const err = frameError(data);
       if (err && (trigger === frame.trigger_ws_message_id || action === "chat/add-message")) {
-        fail(new ToolError(`Inhouse rejected the reply: ${err}`));
+        const suffix = /unauthori|forbidden|401|403|expired|invalid token/i.test(err)
+          ? `. ${authRemediation(ep.source)}`
+          : "";
+        fail(new ToolError(`Inhouse rejected the reply: ${err}${suffix}`));
         return;
       }
       const acked =

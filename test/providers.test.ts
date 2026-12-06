@@ -419,23 +419,63 @@ describe("aws hideEnvValues", () => {
   });
 });
 
+function makeInhouseTestJwt(claims: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  return `${header}.${payload}.testsig`;
+}
+
 describe("inhouse status", () => {
-  it("reports ready only when INHOUSE_ACCESS_TOKEN is set", () => {
-    assert.deepEqual(inhouseStatus({}), { ready: false, host: null });
-    assert.deepEqual(inhouseStatus({ INHOUSE_ACCESS_TOKEN: "tok" }), {
-      ready: true,
-      host: "api.inhouse.ai",
-    });
-    assert.deepEqual(
-      inhouseStatus({
-        INHOUSE_ACCESS_TOKEN: "tok",
-        INHOUSE_API_URL: "https://api-dev.inhouse.ai/",
-      }),
-      { ready: true, host: "api-dev.inhouse.ai" },
-    );
+  it("reports live readiness, host, source, and expiry metadata", () => {
+    const dir = mkdtempSync(join(tmpdir(), "inhouse-status-"));
+    try {
+      const nowMs = 1_700_000_000_000;
+      const exp = 1_700_003_600;
+      const validJwt = makeInhouseTestJwt({ sub: "user_1", iat: 1_700_000_000, exp });
+
+      assert.deepEqual(inhouseStatus({ OPS_HOME: dir }, nowMs), {
+        ready: false,
+        host: null,
+        source: "none",
+        expired: false,
+        expiresAt: null,
+        expiresInSeconds: null,
+        staleEnvIgnored: false,
+      });
+      assert.deepEqual(inhouseStatus({ OPS_HOME: dir, INHOUSE_ACCESS_TOKEN: validJwt }, nowMs), {
+        ready: true,
+        host: "api.inhouse.ai",
+        source: "env",
+        expired: false,
+        expiresAt: new Date(exp * 1000).toISOString(),
+        expiresInSeconds: 3600,
+        staleEnvIgnored: false,
+      });
+      assert.deepEqual(
+        inhouseStatus(
+          {
+            OPS_HOME: dir,
+            INHOUSE_ACCESS_TOKEN: validJwt,
+            INHOUSE_API_URL: "https://api-dev.inhouse.ai/",
+          },
+          nowMs,
+        ),
+        {
+          ready: true,
+          host: "api-dev.inhouse.ai",
+          source: "env",
+          expired: false,
+          expiresAt: new Date(exp * 1000).toISOString(),
+          expiresInSeconds: 3600,
+          staleEnvIgnored: false,
+        },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
-  it("onboarding points at login.ts and inhouse-setup", () => {
-    assert.equal(inhouse.onboarding?.signIn?.command, "node plugins/ops-inhouse/login.ts");
+  it("onboarding points at ops inhouse login and inhouse-setup", () => {
+    assert.equal(inhouse.onboarding?.signIn?.command, "ops inhouse login");
     assert.equal(inhouse.onboarding?.skill, "inhouse-setup");
   });
   it("exposes inhouse_thread_reply as a write tool", () => {
@@ -470,7 +510,10 @@ describe("inhouse status", () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       OPS_HOME: join(dir, "ops-home"),
-      INHOUSE_ACCESS_TOKEN: "tok",
+      INHOUSE_ACCESS_TOKEN: makeInhouseTestJwt({
+        sub: "user_1",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
     };
     const origFetch = globalThis.fetch;
     const calls: { url: string; method: string; body: unknown }[] = [];
