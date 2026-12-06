@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Choose Mermaid, LaTeX/TikZ or platform diagrams; complicated diagrams use LaTeX/TikZ, cloud infrastructure views use official service icons.
-alwaysApply: true
 ---
 
 # Diagram routing

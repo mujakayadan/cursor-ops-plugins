@@ -21,10 +21,10 @@ import {
   ToolError,
   tool,
 } from "./lib/core/schema-helpers.ts";
-import type { HookPayload, Provider, ProviderConfig, ShellRule } from "./lib/core/types.ts";
+import type { CanonicalHookInput, Provider, ProviderConfig, ShellRule } from "./lib/core/types.ts";
 
 const COPIER_VERSION = "9.19.1";
-const DEFAULT_SOURCE = "https://github.com/mujakayadan/cursor-ops-plugins.git";
+const DEFAULT_SOURCE = "https://github.com/mujakayadan/tickit.git";
 const INSTALL_TIMEOUT_MS = 900000;
 
 const LANGUAGES = ["python", "typescript", "java"] as const;
@@ -444,8 +444,8 @@ function findUp(start: string, marker: string): boolean {
 /** Rule predicate: true when the command runs inside a project containing `marker`. */
 const inProject =
   (marker: string) =>
-  (payload: HookPayload): boolean => {
-    const cwd = payload.cwd || payload.workspace_roots?.[0];
+  (payload: CanonicalHookInput): boolean => {
+    const cwd = payload.cwd || payload.workspaceRoots?.[0];
     return cwd ? findUp(cwd, marker) : false;
   };
 

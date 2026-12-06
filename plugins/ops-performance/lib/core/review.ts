@@ -10,10 +10,16 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { loadConfig, reviewDir } from "./config.ts";
-import type { HookHandler } from "./hook-runtime.ts";
+import { type HookHandler, hashPrompt, isMidTurnPrompt } from "./hook-runtime.ts";
 import { referenceHints, removedIdentifiers, staleMentions } from "./review-docs.ts";
 import { DOC, HISTORY_FILE, lineOf, type ReviewHint, scanEdit } from "./review-scan.ts";
-import type { Config, HookPayload, HookResponse, ReviewLensId } from "./types.ts";
+import type {
+  CanonicalHookEvent,
+  CanonicalHookInput,
+  CanonicalHookResult,
+  Config,
+  ReviewLensId,
+} from "./types.ts";
 
 /** Prefix of every automatic review request; prompts starting with it are not user turns. */
 export const REVIEW_MARKER = "[ops-review]";
@@ -97,7 +103,7 @@ function rootOf(file: string, roots: string[] = []): string {
 function hintsFor(
   lens: ReviewLensId,
   file: string,
-  payload: HookPayload,
+  payload: CanonicalHookInput,
   text: string | undefined,
 ): ReviewHint[] {
   const edits = payload.edits ?? [];
@@ -107,11 +113,11 @@ function hintsFor(
     case "standards":
       return scanEdit(lens, file, edits, text);
     case "docs": {
-      const abs = payload.file_path ?? "";
-      const root = rootOf(abs, payload.workspace_roots);
+      const abs = payload.filePath ?? "";
+      const root = rootOf(abs, payload.workspaceRoots);
       if (DOC.test(file)) {
         return edits.flatMap((e) => {
-          const added = e.new_string ?? "";
+          const added = e.newString ?? "";
           return added.trim()
             ? referenceHints(abs, root, added.split(/\r?\n/), lineOf(text, added))
             : [];
@@ -129,7 +135,6 @@ function hintsFor(
 interface EditEvent {
   t: "edit";
   at: number;
-  gen: string;
   lens: ReviewLensId;
   file: string;
   lines: number;
@@ -138,14 +143,15 @@ interface EditEvent {
 interface RequestEvent {
   t: "request";
   at: number;
-  gen: string;
+  promptSeq: number;
   loop: number;
   message: string;
 }
 type ReviewEvent =
-  | { t: "prompt"; at: number; gen: string; review: boolean }
+  | { t: "prompt"; at: number; review: boolean; promptHash?: string }
   | EditEvent
-  | RequestEvent;
+  | RequestEvent
+  | { t: "done"; at: number };
 
 const isEdit = (e: ReviewEvent): e is EditEvent => e.t === "edit";
 const isRequest = (e: ReviewEvent): e is RequestEvent => e.t === "request";
@@ -216,40 +222,47 @@ function ignored(path: string, cfg: Config): boolean {
   });
 }
 
-function changedLines(edits: HookPayload["edits"] = []): number {
+function changedLines(edits: CanonicalHookInput["edits"] = []): number {
   return edits.reduce((n, e) => {
-    const added = e.new_string ? e.new_string.split("\n").length : 0;
-    const removed = e.old_string ? e.old_string.split("\n").length : 0;
+    const added = e.newString ? e.newString.split("\n").length : 0;
+    const removed = e.oldString ? e.oldString.split("\n").length : 0;
     return n + Math.max(added, removed > 0 ? 1 : 0);
   }, 0);
 }
 
-export function recordPrompt(payload: HookPayload, lens: ReviewLensId, cfg: Config): void {
-  if (!payload.conversation_id || !reviewEnabled(lens, cfg)) return;
+function markTurnDone(conversation: string, events: readonly ReviewEvent[]): void {
+  if (events.length === 0 || events.at(-1)?.t === "done") return;
+  append(conversation, { t: "done", at: Date.now() });
+}
+
+export function recordPrompt(payload: CanonicalHookInput, lens: ReviewLensId, cfg: Config): void {
+  if (!payload.conversationId || !reviewEnabled(lens, cfg)) return;
   const now = Date.now();
   pruneOldLogs(now);
-  append(payload.conversation_id, {
+  const review = (payload.prompt ?? "").trimStart().startsWith(REVIEW_MARKER);
+  const events = readEvents(payload.conversationId);
+  if (isMidTurnPrompt(events, payload, review)) return;
+  append(payload.conversationId, {
     t: "prompt",
     at: now,
-    gen: payload.generation_id ?? "",
-    review: (payload.prompt ?? "").trimStart().startsWith(REVIEW_MARKER),
+    review,
+    promptHash: hashPrompt(payload.prompt),
   });
 }
 
-export function recordEdit(payload: HookPayload, lens: ReviewLensId, cfg: Config): void {
-  if (!payload.conversation_id || !payload.file_path || !reviewEnabled(lens, cfg)) return;
-  const file = displayPath(payload.file_path, payload.workspace_roots);
+export function recordEdit(payload: CanonicalHookInput, lens: ReviewLensId, cfg: Config): void {
+  if (!payload.conversationId || !payload.filePath || !reviewEnabled(lens, cfg)) return;
+  const file = displayPath(payload.filePath, payload.workspaceRoots);
   if (ignored(file, cfg) || !LENSES[lens].relevant(file)) return;
   let text: string | undefined;
   try {
-    text = readFileSync(payload.file_path, "utf8");
+    text = readFileSync(payload.filePath, "utf8");
   } catch {
     text = undefined;
   }
-  append(payload.conversation_id, {
+  append(payload.conversationId, {
     t: "edit",
     at: Date.now(),
-    gen: payload.generation_id ?? "",
     lens,
     file,
     lines: changedLines(payload.edits),
@@ -326,42 +339,69 @@ export function buildReviewMessage(changes: LensChanges[], cfg: Config): string 
   return out.join("\n");
 }
 
-export function requestReview(payload: HookPayload, cfg: Config): HookResponse {
-  if (!payload.conversation_id || payload.status !== "completed") return {};
-  const events = readEvents(payload.conversation_id);
-  const gen = payload.generation_id ?? "";
-  const loop = payload.loop_count ?? 0;
+export function requestReview(payload: CanonicalHookInput, cfg: Config): CanonicalHookResult {
+  if (
+    !payload.conversationId ||
+    (payload.status !== undefined && payload.status !== "completed") ||
+    payload.error ||
+    payload.continuationActive
+  ) {
+    return {};
+  }
+  const events = readEvents(payload.conversationId);
+  const loop = payload.loopCount ?? 0;
 
-  // Every installed review plugin answers this stop with the same message, so it does not
-  // matter which one Cursor keeps when several hooks return a follow-up.
-  const answered = events.filter(isRequest).findLast((e) => e.gen === gen && e.loop === loop);
-  if (answered) return { followup_message: answered.message };
-
+  const lastDone = events.findLastIndex((e) => e.t === "done");
   const userStart = events.findLastIndex((e) => e.t === "prompt" && !e.review);
-  const rounds = new Set(
-    events
-      .slice(userStart + 1)
-      .filter(isRequest)
-      .map((e) => `${e.gen}:${e.loop}`),
-  ).size;
-  if (rounds >= cfg.review.maxRounds) return {};
+  if (lastDone > userStart && !events.slice(lastDone + 1).some(isEdit)) {
+    return {};
+  }
+  const turnStart = Math.max(userStart, lastDone);
+  const turnEvents = events.slice(turnStart + 1);
+  const promptSeq = turnEvents.filter((e) => e.t === "prompt").length;
+
+  // Every installed review plugin answers this stop with the same message, so parallel or
+  // sequential stop hooks for the same turn/round return an identical follow-up.
+  const lastRequestIdx = turnEvents.findLastIndex(isRequest);
+  const lastEvent = lastRequestIdx >= 0 ? turnEvents[lastRequestIdx] : undefined;
+  const answered =
+    lastEvent &&
+    isRequest(lastEvent) &&
+    !turnEvents.slice(lastRequestIdx + 1).some((e) => e.t === "prompt" || e.t === "edit")
+      ? lastEvent
+      : undefined;
+  if (answered && answered.promptSeq === promptSeq && answered.loop === loop) {
+    return { followupMessage: answered.message };
+  }
+
+  const rounds = new Set(turnEvents.filter(isRequest).map((e) => `${e.promptSeq}:${e.loop}`)).size;
+  if (rounds >= cfg.review.maxRounds) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const lastRequest = events.findLastIndex(isRequest);
-  const changes = collect(events.slice(Math.max(userStart, lastRequest) + 1).filter(isEdit), cfg);
-  if (!changes.length) return {};
+  const changes = collect(events.slice(Math.max(turnStart, lastRequest) + 1).filter(isEdit), cfg);
+  if (!changes.length) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
   const lines = Math.max(...changes.map((c) => c.lines));
   const hinted = changes.some((c) => c.hints.length > 0);
-  if (lines < cfg.review.minChangedLines && !hinted) return {};
+  if (lines < cfg.review.minChangedLines && !hinted) {
+    markTurnDone(payload.conversationId, events);
+    return {};
+  }
 
   const message = buildReviewMessage(changes, cfg);
-  append(payload.conversation_id, { t: "request", at: Date.now(), gen, loop, message });
-  return { followup_message: message };
+  append(payload.conversationId, { t: "request", at: Date.now(), promptSeq, loop, message });
+  return { followupMessage: message };
 }
 
 /** Hook handlers shared by the review plugins; each plugin records only its own lens. */
-export function reviewHooks(lens: ReviewLensId): Partial<Record<string, HookHandler>> {
+export function reviewHooks(lens: ReviewLensId): Partial<Record<CanonicalHookEvent, HookHandler>> {
   return {
-    beforeSubmitPrompt(payload) {
+    beforePrompt(payload) {
       recordPrompt(payload, lens, loadConfig());
       return { continue: true };
     },

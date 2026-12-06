@@ -33,5 +33,12 @@
     "tool": "research_save",
     "arguments": { "file": "/tmp/../etc/refs.bib", "ids": ["10.5555/3295222.3295349"] },
     "expectError": "must not contain '..'"
+  },
+  {
+    "name": "save rejects unknown arguments",
+    "server": "write",
+    "tool": "research_save",
+    "arguments": { "file": "/tmp/refs.bib", "ids": ["10.5555/3295222.3295349"], "extra": true },
+    "expectError": "is not allowed"
   }
 ]

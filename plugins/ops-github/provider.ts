@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { resolveBinary } from "./lib/core/cli.ts";
+import { checkPath } from "./lib/core/paths.ts";
 import { redact } from "./lib/core/redact.ts";
 import {
   bool,
@@ -32,8 +33,14 @@ function checkOwner(owner: string, pcfg: ProviderConfig): string | undefined {
     : `owner "${owner}" is not in providers.github.scope.owners`;
 }
 
-function ownerScope(args: { repo?: string }, pcfg: ProviderConfig): string | undefined {
-  return args.repo ? checkOwner(args.repo.split("/")[0] ?? "", pcfg) : undefined;
+function ownerScope(
+  args: { repo?: string; owner?: string },
+  pcfg: ProviderConfig,
+): string | undefined {
+  return (
+    (args.repo ? checkOwner(args.repo.split("/")[0] ?? "", pcfg) : undefined) ??
+    (args.owner ? checkOwner(args.owner, pcfg) : undefined)
+  );
 }
 
 const SECRET_API_PATHS =
@@ -762,6 +769,10 @@ const tools = [
       },
       ["path"],
     ),
+    scope: (a, pcfg) => {
+      const match = a.path.replace(/^\/+/, "").match(/^repos\/([^/]+)\//i);
+      return match?.[1] ? checkOwner(match[1], pcfg) : undefined;
+    },
     run: (a, { cli }) => {
       if (a.path.includes("..")) throw new ToolError("path must not contain '..'");
       if (SECRET_API_PATHS.test(a.path)) {
@@ -804,6 +815,7 @@ const tools = [
     description:
       "GitHub Projects (kanban boards) of a user or organization. Needs the `project` token scope.",
     input: obj({ owner, limit: limit(30, 100) }, ["owner"]),
+    scope: ownerScope,
     run: (a, { cli }) =>
       cli(["project", "list", "--owner", a.owner, "--limit", String(a.limit), "--format", "json"], {
         parse: "json",
@@ -1108,9 +1120,26 @@ const tools = [
       },
       ["name", "visibility"],
     ),
+    scope: (a, pcfg) => {
+      const owners = pcfg.scope.owners ?? [];
+      if (owners.length && !a.owner) {
+        return `owner is required when providers.github.scope.owners is configured (${owners.join(", ")})`;
+      }
+      const ownerErr = a.owner ? checkOwner(a.owner, pcfg) : undefined;
+      if (ownerErr) return ownerErr;
+      if (a.source) {
+        try {
+          checkPath(a.source, pcfg.scope.allowedRoots, "github");
+        } catch (err) {
+          return (err as Error).message;
+        }
+      }
+      return undefined;
+    },
     summarize: (a) =>
       `${a.owner ? `${a.owner}/` : ""}${a.name} (${a.visibility})${a.source ? ` from ${a.source}` : ""}`,
-    run: (a, { cli }) => {
+    run: (a, { cli, provider }) => {
+      if (a.source) checkPath(a.source, provider?.scope.allowedRoots, "github");
       const args = ["repo", "create", a.owner ? `${a.owner}/${a.name}` : a.name];
       args.push(`--${a.visibility}`);
       if (a.description) args.push(`--description=${a.description}`);
@@ -1145,10 +1174,22 @@ const tools = [
       },
       ["repo"],
     ),
-    scope: ownerScope,
+    scope: (a, pcfg) => {
+      const ownerErr = ownerScope(a, pcfg);
+      if (ownerErr) return ownerErr;
+      if (a.source) {
+        try {
+          checkPath(a.source, pcfg.scope.allowedRoots, "github");
+        } catch (err) {
+          return (err as Error).message;
+        }
+      }
+      return undefined;
+    },
     summarize: (a) =>
       `${a.repo}: ${a.source ? `seed main from ${a.source}; ` : ""}branches main, dev${(a.environments ?? []).map((e) => `, ${e}`).join("")}; settings, labels, rulesets${a.project ? `, project ${a.project}` : ""}`,
-    run: async (a, { cli }) => {
+    run: async (a, { cli, provider }) => {
+      if (a.source) checkPath(a.source, provider?.scope.allowedRoots, "github");
       const info = await cli<{ default_branch: string; visibility: string }>(
         ["api", `repos/${a.repo}`],
         { parse: "json" },

@@ -1,16 +1,16 @@
 {
   "version": 1,
   "hooks": {
-    "beforeMCPExecution": [
+    "beforeMcp": [
       {
-        "command": "node ./lib/core/run-guard.ts beforeMCPExecution",
+        "command": "node ./lib/core/run-guard.ts beforeMcp",
         "timeout": 10,
         "failClosed": true
       }
     ],
-    "beforeShellExecution": [
+    "beforeShell": [
       {
-        "command": "node ./lib/core/run-guard.ts beforeShellExecution",
+        "command": "node ./lib/core/run-guard.ts beforeShell",
         "matcher": "\\b(((pdf|xe|lua)?la)?tex|latexmk|tlmgr|miktex|mpm)(\\.exe|\\.cmd)?\\s",
         "timeout": 10,
         "failClosed": true

@@ -10,7 +10,7 @@ description: >-
 
 `ops-inhouse` calls `https://api.inhouse.ai` with a Bearer JWT. Inhouse does not ship a public OAuth client for third-party CLIs the way Google (`gog auth add`) or Microsoft (`m365 login`) do, so sign-in is: browser session → copy `accessToken2` → user environment variable.
 
-Never paste the token into Cursor chat.
+Never paste the token into chat.
 
 ## Sign in (preferred)
 
@@ -22,7 +22,7 @@ node plugins/ops-inhouse/login.ts
 
 That opens [platform.inhouse.app](https://platform.inhouse.app), asks you to paste `accessToken2` from DevTools → Application → Local Storage (paste is hidden in the terminal), and stores `INHOUSE_ACCESS_TOKEN` with the OS user-environment API. Do **not** use `setx` — it truncates JWTs longer than ~1024 characters.
 
-Then **quit Cursor completely and reopen it**. Call `inhouse_status` (ready true) and `inhouse_whoami`.
+Then **quit and reopen your harness completely**. Call `inhouse_status` (ready true) and `inhouse_whoami`.
 
 ## Manual (Windows)
 
@@ -38,6 +38,6 @@ The separate Cursor Inhouse MCP (`user-inhouse`) uses Clerk OAuth in the browser
 
 ## Failures
 
-- `ready: false`: token unset in the process Cursor launched; quit/reopen after setting the user variable.
+- `ready: false`: token unset in the process your harness launched; quit/reopen after setting the user variable.
 - `401`: token expired; run `login.ts` again with a fresh `accessToken2`.
-- Plugin missing: enable Ops: Inhouse from the suite marketplace and ensure the checkout includes that plugin (pull `main` / reload).
+- Plugin missing: enable `ops-inhouse`, recompile your harness bundle (`litemcp compile` or `ops install --to <harness>`), and reload.

@@ -264,7 +264,11 @@ const tools = [
     summarize: (a) => `render ${a.file} → .${a.format}${a.overwrite ? " (overwrite)" : ""}`,
     scope: (a, pcfg) => {
       try {
-        checkPath(a.file, pcfg.scope.allowedRoots, "architecture");
+        const file = checkPath(a.file, pcfg.scope.allowedRoots, "architecture");
+        if (file.endsWith(SPEC_SUFFIX)) {
+          const output = `${file.slice(0, -SPEC_SUFFIX.length)}.${a.format}`;
+          checkPath(output, pcfg.scope.allowedRoots, "architecture");
+        }
         return undefined;
       } catch (err) {
         return (err as Error).message;
@@ -272,7 +276,11 @@ const tools = [
     },
     run: async (a, ctx) => {
       const { file, spec } = readSpecFile(a.file, ctx.provider);
-      const output = `${file.slice(0, -SPEC_SUFFIX.length)}.${a.format}`;
+      const output = checkPath(
+        `${file.slice(0, -SPEC_SUFFIX.length)}.${a.format}`,
+        ctx.provider.scope.allowedRoots,
+        "architecture",
+      );
       if (existsSync(output) && !a.overwrite)
         throw new ToolError(`${output} exists; pass overwrite=true to replace it`);
       await draw(spec, output, a.format);

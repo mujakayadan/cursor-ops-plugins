@@ -96,21 +96,21 @@ let cached: { at: number; account: AccountView } | undefined;
 async function readAccount(): Promise<AccountView> {
   try {
     resolveBinary("agent");
+    const [about, models] = await Promise.all([
+      runCommand("agent", ["about", "--format", "json"], { timeoutMs: 20000 }),
+      runCommand("agent", ["models"], { timeoutMs: 20000 }),
+    ]);
+    return parseAccount(
+      about.code === 0 ? about.stdout : "",
+      models.code === 0 ? models.stdout : "",
+      true,
+    );
   } catch {
     return empty();
   }
-  const [about, models] = await Promise.all([
-    runCommand("agent", ["about", "--format", "json"], { timeoutMs: 20000 }),
-    runCommand("agent", ["models"], { timeoutMs: 20000 }),
-  ]);
-  return parseAccount(
-    about.code === 0 ? about.stdout : "",
-    models.code === 0 ? models.stdout : "",
-    true,
-  );
 }
 
-/** Read plan and models from the Cursor CLI. Missing CLI yields an unknown account, not an error. */
+/** Read plan and models from the Cursor CLI when available. Missing CLI yields an unknown account gracefully. */
 export async function loadAccount(force = false): Promise<AccountView> {
   if (!force && cached && Date.now() - cached.at < ACCOUNT_TTL_MS) return cached.account;
   const account = await readAccount();

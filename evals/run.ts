@@ -17,7 +17,9 @@ import { listPlugins, PLUGINS_DIR, providerPlugins, REPO_ROOT } from "../scripts
 interface HookDef {
   command: string;
   matcher?: string;
+  commandMatcher?: string;
   timeout?: number;
+  timeoutSec?: number;
 }
 interface PolicyCase {
   name: string;
@@ -110,31 +112,34 @@ function runPolicy(): void {
     for (const c of readJson<PolicyCase[]>(casesPath)) {
       const name = `${plugin} › ${c.name}`;
       const defs = hooks[c.event] ?? [];
-      const subject = c.event.endsWith("ShellExecution") ? c.input.command : undefined;
-      const applicable = defs.filter(
-        (d) => !d.matcher || subject === undefined || new RegExp(d.matcher).test(subject),
-      );
+      const subject =
+        c.event === "beforeShell" || c.event === "afterShell" ? c.input.command : undefined;
+      const applicable = defs.filter((d) => {
+        const matcher = d.commandMatcher ?? d.matcher;
+        return !matcher || subject === undefined || new RegExp(matcher).test(subject);
+      });
       let response: Record<string, unknown> = {};
       for (const def of applicable) {
         const proc = spawnSync(def.command, {
           shell: true,
           cwd: join(PLUGINS_DIR, plugin),
           input: JSON.stringify({
-            hook_event_name: c.event,
-            conversation_id: "eval",
+            harness: "canonical",
+            event: c.event,
+            conversationId: "eval",
             ...expandPlaceholders(c.input),
           }),
-          env: baseEnv({ CURSOR_PLUGIN_ROOT: join(PLUGINS_DIR, plugin), ...(c.env ?? {}) }),
+          env: baseEnv({ PLUGIN_ROOT: join(PLUGINS_DIR, plugin), ...(c.env ?? {}) }),
           encoding: "utf8",
-          timeout: (def.timeout ?? 10) * 1000,
+          timeout: (def.timeoutSec ?? def.timeout ?? 10) * 1000,
         });
-        if (proc.status === 2) response = { permission: "deny", exit: 2 };
+        if (proc.status === 2) response = { decision: "deny", exit: 2 };
         else if (proc.status !== 0) {
           response = { error: `exit ${proc.status}: ${proc.stderr.slice(0, 300)}` };
         } else response = JSON.parse(proc.stdout || "{}") as Record<string, unknown>;
       }
-      if (!applicable.length && c.event.startsWith("before") && c.event !== "beforeSubmitPrompt") {
-        response = { permission: "allow", note: "no matching hook" };
+      if (!applicable.length && c.event.startsWith("before") && c.event !== "beforePrompt") {
+        response = { decision: "allow", note: "no matching hook" };
       }
       const mismatches = [
         ...Object.entries(c.expect).filter(([k, v]) => response[k] !== v),

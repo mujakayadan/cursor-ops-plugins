@@ -81,6 +81,14 @@ const tools = [
       ["path"],
     ),
     summarize: (a) => `upload ${a.name?.trim() || a.path} to Inhouse`,
+    scope: (a, pcfg) => {
+      try {
+        checkPath(a.path, pcfg.scope.allowedRoots, "inhouse");
+        return undefined;
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
     run: (a, ctx) => {
       const path = checkPath(a.path, ctx.provider.scope.allowedRoots, "inhouse");
       return uploadFile(path, a.name);

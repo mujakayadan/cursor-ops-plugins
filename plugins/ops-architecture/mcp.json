@@ -9,7 +9,7 @@
     "ops-architecture-write": {
       "command": "node",
       "args": [
-        "${CURSOR_PLUGIN_ROOT}/lib/core/run-mcp.ts",
+        "${PLUGIN_ROOT}/lib/core/run-mcp.ts",
         "--tier",
         "write"
       ]

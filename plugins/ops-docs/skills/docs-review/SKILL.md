@@ -10,7 +10,7 @@ Docs are correct when a reader who follows them gets exactly what the code does 
 ## After a change (hook request)
 
 1. **List what changed** for readers: the files in the request, or `git diff` (plus `git diff --staged`). Note every renamed or removed identifier, option, config key, command, path, tool, default value and count, and every new user-facing behavior.
-2. **Find the docs that describe it.** `rg` each old and new name across Markdown, `.mdc` rules, skills, READMEs, config examples, help strings and comments. Also read the nearest README and any doc the changed files link to.
+2. **Find the docs that describe it.** Search each old and new name across Markdown, canonical rules (`rules/*.md`), skills, READMEs, config examples, help strings and comments. Also read the nearest README and any doc the changed files link to.
 3. **Triage static hints:**
    - `docs/stale-reference`: a doc still mentions an identifier the edit removed. Confirm the identifier no longer exists anywhere (`rg`) before you change the doc.
    - `docs/broken-link` and `docs/missing-path`: a link or path in edited doc text doesn't resolve.
@@ -25,7 +25,7 @@ Docs are correct when a reader who follows them gets exactly what the code does 
 
 When asked to check a whole repository for stale docs:
 
-1. Inventory the docs: `rg --files -g '*.md' -g '*.mdx' -g '*.mdc' -g '*.rst'`, excluding dependencies, builds and changelogs.
+1. Inventory the docs: `rg --files -g '*.md' -g '*.mdx' -g '*.rst'` (including `rules/*.md`), excluding dependencies, builds and changelogs.
 2. For each doc, extract the checkable claims:
    - commands and scripts (check `package.json`, `Makefile`, `pyproject.toml`);
    - paths and links (do they exist?);

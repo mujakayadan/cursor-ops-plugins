@@ -7,7 +7,7 @@ description: Inspect and adjust the ops plugin suite with the ops-control tools.
 
 ## Inspect
 
-- `control_status` answers "what is installed and on": the suite checkout and branch, whether the `workspaceOpen` loader is registered, whether the shared read server is up and on the current commit, every plugin with its version and enabled state, the review settings, and which providers have privileged tools enabled.
+- `control_status` answers "what is installed and on": the suite checkout and branch, the active host harness and compiled target bundles, whether the shared `litemcp serve` read hub is up (`pid`, `port`, mounted servers), `~/.ops/config.json` status, every plugin with its version and enabled state, the review settings, and which providers have privileged tools enabled.
 - `control_audit` answers "what happened": guard decisions (`source: "hook"`, filter `decision: "deny"` or `"ask"`), MCP tool calls (`"mcp"`), finished shell commands (`"shell"`) and MCP results (`"mcp-hook"`). Records are already redacted; quote them, never try to recover what was redacted.
 - `control_reviews` answers "what did the reviews see": per conversation, the files and static hints each lens recorded and the review requests sent.
 
@@ -15,14 +15,14 @@ description: Inspect and adjust the ops plugin suite with the ops-control tools.
 
 Each change asks the user for approval.
 - `control_review_set` turns reviews or a single lens (`security`, `performance`, `standards`, `docs`) on or off, or tunes `maxRounds`, `minChangedLines` and `maxFiles`. It applies from the next prompt.
-- `control_plugin_set` chooses whether a plugin loads in every workspace. `ops-core` and `ops-control` always load. It applies after Developer: Reload Window; say so.
+- `control_plugin_set` updates `suite.disabledPlugins` in `~/.ops/config.json` (`ops-core` and `ops-control` always stay enabled). Recompile the active harness bundle (`litemcp compile` or `ops install --to <harness>`) and reload the harness session to apply.
 
 ## Not here
 
 These stay with the user, outside the agent:
 - the guardrail overrides, privileged tools (`allowPrivileged`), credentials, scope and third-party MCP policy in `~/.ops/config.json`;
-- the loader entry in `~/.cursor/hooks.json`.
+- compiled harness hook and MCP config files on disk.
 
 Never work around this by editing those files from the shell; the guardrails deny it.
 
-If `control_status` reports the loader unregistered, the suite's own installer fixes it: run `node scripts/ops.ts install` in the suite checkout with the user's go-ahead (it changes user-level settings), then ask for a window reload. Machine setup as a whole follows the `ops-onboarding` skill.
+If `control_status` reports missing compiled bundles or a stopped read hub, run `node scripts/ops.ts install --to <harness>` (or `litemcp compile`) and start the hub (`ops serve --background` or `litemcp serve --config <suite> --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token`) with the user's go-ahead, then reload the session. Machine setup as a whole follows the `ops-onboarding` skill.

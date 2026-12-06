@@ -1,44 +1,47 @@
 // GENERATED from packages/core/suite.ts by scripts/sync-core.ts. Edit the source, then run `pnpm run sync`.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { opsHome } from "./config.ts";
 
 /** Plugins that always load: the guardrails, and the control plane that turns the others back on. */
 export const ALWAYS_ON: readonly string[] = ["ops-core", "ops-control"];
 
-/** Identifies the suite's entry in the user-level `hooks.json`. */
-export const LOADER_SCRIPT = "workspace-plugins.ts";
-
-/** The shared read-tier server; plugin `mcp.json` files point their read servers here. */
+/** The shared read-tier hub; plugin `mcp.json` files point their read servers here. */
 export const SERVE_PORT = 47821;
 export const SERVE_ORIGIN = `http://127.0.0.1:${SERVE_PORT}`;
-/** Cursor sends `Authorization: Bearer ${env:OPS_MCP_TOKEN}`; the server rejects anything else. */
+/** Harnesses or `litemcp mcp-proxy` send `Authorization: Bearer ${env:OPS_MCP_TOKEN}`. */
 export const SERVE_TOKEN_ENV = "OPS_MCP_TOKEN";
-/** Set by `ops agent`, which passes the plugins itself, so the loader returns none. */
-export const SUITE_LOADED_ENV = "OPS_SUITE_LOADED";
 
 export function serveTokenPath(): string {
   return join(opsHome(), "serve.token");
 }
 
-/** The token the server accepts: the environment's (what Cursor interpolates), else the token file. */
+/** The bearer token the hub accepts: the environment variable if set, else `~/.ops/serve.token`. */
 export function serveToken(): string | undefined {
-  const fromEnv = process.env[SERVE_TOKEN_ENV];
+  const fromEnv = process.env[SERVE_TOKEN_ENV]?.trim();
   if (fromEnv) return fromEnv;
   return existsSync(serveTokenPath()) ? readFileSync(serveTokenPath(), "utf8").trim() : undefined;
 }
 
 export interface ServeHealth {
   pid: number;
-  head: string | null;
-  providers: string[];
+  port: number;
+  servers: string[];
 }
 
 export async function serveHealth(timeoutMs = 500): Promise<ServeHealth | undefined> {
   try {
     const res = await fetch(`${SERVE_ORIGIN}/health`, { signal: AbortSignal.timeout(timeoutMs) });
-    return res.ok ? ((await res.json()) as ServeHealth) : undefined;
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as Partial<ServeHealth>;
+    if (
+      typeof data.pid !== "number" ||
+      typeof data.port !== "number" ||
+      !Array.isArray(data.servers)
+    ) {
+      return undefined;
+    }
+    return { pid: data.pid, port: data.port, servers: data.servers };
   } catch {
     return undefined;
   }
@@ -72,26 +75,18 @@ export interface SuitePlugin {
   provider: boolean;
 }
 
-export function cursorHome(): string {
-  return process.env.CURSOR_HOME || join(homedir(), ".cursor");
-}
-
-export function userHooksPath(): string {
-  return join(cursorHome(), "hooks.json");
-}
-
 export function suitePlugins(pluginsDir: string, disabledPlugins: string[]): SuitePlugin[] {
+  if (!existsSync(pluginsDir)) return [];
   const disabled = new Set(disabledPlugins);
   return readdirSync(pluginsDir, { withFileTypes: true })
     .filter(
-      (d) =>
-        d.isDirectory() && existsSync(join(pluginsDir, d.name, ".cursor-plugin", "plugin.json")),
+      (d) => d.isDirectory() && existsSync(join(pluginsDir, d.name, ".litemcp", "plugin.json")),
     )
     .map((d) => {
       const path = join(pluginsDir, d.name);
-      const manifest = JSON.parse(
-        readFileSync(join(path, ".cursor-plugin", "plugin.json"), "utf8"),
-      ) as { version: string };
+      const manifest = JSON.parse(readFileSync(join(path, ".litemcp", "plugin.json"), "utf8")) as {
+        version: string;
+      };
       return {
         name: d.name,
         version: manifest.version,
@@ -101,26 +96,4 @@ export function suitePlugins(pluginsDir: string, disabledPlugins: string[]): Sui
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-interface HookEntry {
-  command: string;
-  [key: string]: unknown;
-}
-
-export interface HooksFile {
-  version: number;
-  hooks: Record<string, HookEntry[]>;
-}
-
-export function readUserHooks(): HooksFile {
-  const path = userHooksPath();
-  if (!existsSync(path)) return { version: 1, hooks: {} };
-  const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<HooksFile>;
-  return { version: parsed.version ?? 1, hooks: parsed.hooks ?? {} };
-}
-
-/** The registered `workspaceOpen` loader command, if any. */
-export function loaderCommand(hooks: HooksFile = readUserHooks()): string | undefined {
-  return hooks.hooks.workspaceOpen?.find((h) => h.command.includes(LOADER_SCRIPT))?.command;
 }

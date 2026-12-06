@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Pick the Cursor model and effort from the task and the subscription. Included models are the default.
-alwaysApply: true
 ---
 
 # Model routing

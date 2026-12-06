@@ -67,11 +67,15 @@ export function methodFor(
   return undefined;
 }
 
-async function plan(only: string[], optional: boolean): Promise<Step[]> {
+export async function plan(
+  only: string[],
+  optional: boolean,
+  pluginsDir = PLUGINS_DIR,
+): Promise<Step[]> {
   const cfg = loadConfig();
   const steps: Step[] = [];
   const seen = new Set<string>();
-  for (const plugin of suitePlugins(PLUGINS_DIR, cfg.suite.disabledPlugins)) {
+  for (const plugin of suitePlugins(pluginsDir, cfg.suite.disabledPlugins)) {
     if (!plugin.enabled || !plugin.provider) continue;
     if (only.length && !only.includes(plugin.name)) continue;
     const { default: provider } = (await import(

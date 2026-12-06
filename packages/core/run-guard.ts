@@ -5,13 +5,12 @@ import { decideOwnMcp, evaluateShell, shellResponse } from "./policy.ts";
 
 runHook(
   {
-    beforeMCPExecution: (payload) =>
-      decideOwnMcp(provider, payload, loadConfig()) ?? { permission: "allow" },
-    beforeShellExecution: (payload) =>
+    beforeMcp: (payload) => decideOwnMcp(provider, payload, loadConfig()) ?? { decision: "allow" },
+    beforeShell: (payload) =>
       shellResponse(
         evaluateShell(payload.command, provider.shellRules ?? [], payload),
         provider.displayName,
       ),
   },
-  { failClosed: ["beforeMCPExecution", "beforeShellExecution"] },
+  { failClosed: ["beforeMcp", "beforeShell"] },
 );

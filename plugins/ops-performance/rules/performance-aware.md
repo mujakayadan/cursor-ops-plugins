@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Performance-aware coding baseline applied to every change while ops-performance is installed.
-alwaysApply: true
 ---
 
 <!-- Generated from templates/_shared/standards/performance-aware.md by scripts/sync-standards.ts. -->

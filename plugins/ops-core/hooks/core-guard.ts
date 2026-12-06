@@ -9,7 +9,12 @@ import {
   strictest,
 } from "../lib/core/policy.ts";
 import { findSecrets, truncate } from "../lib/core/redact.ts";
-import type { Config, HookPayload, HookResponse } from "../lib/core/types.ts";
+import type {
+  CanonicalHookInput,
+  CanonicalHookResult,
+  Config,
+  Decision,
+} from "../lib/core/types.ts";
 import {
   EXEC_TOOL,
   inputStrings,
@@ -21,18 +26,18 @@ import {
 
 const ALLOW: ShellEvaluation = { permission: "allow", matches: [] };
 
-function secretResponse(kinds: string[], where: string): HookResponse {
+function secretResponse(kinds: string[], where: string): CanonicalHookResult {
   return {
-    permission: "deny",
-    user_message: `ops guardrail: ${where} contains credential material (${kinds.join(", ")}).`,
-    agent_message: `Blocked: ${where} contains credentials (${kinds.join(", ")}). Never inline secrets; use CLI profiles, environment variables or a secret manager.`,
+    decision: "deny",
+    userMessage: `ops guardrail: ${where} contains credential material (${kinds.join(", ")}).`,
+    agentMessage: `Blocked: ${where} contains credentials (${kinds.join(", ")}). Never inline secrets; use CLI profiles, environment variables or a secret manager.`,
   };
 }
 
 function evaluateCommand(
   command: string | undefined,
   cfg: Config,
-  payload: HookPayload,
+  payload: CanonicalHookInput,
 ): ShellEvaluation {
   if (isTextOnly(command ?? "")) return ALLOW;
   return evaluateShell(
@@ -53,25 +58,26 @@ function parseInput(raw: unknown): unknown {
 
 runHook(
   {
-    beforeSubmitPrompt(payload) {
+    beforePrompt(payload) {
       const cfg = loadConfig();
       const kinds = cfg.prompts.blockSecrets ? findSecrets(payload.prompt) : [];
       if (!kinds.length) return { continue: true };
-      audit({ source: "hook", event: "beforeSubmitPrompt", blocked: true, kinds });
+      audit({ source: "hook", event: "beforePrompt", blocked: true, kinds });
       return {
+        decision: "deny",
         continue: false,
-        user_message: `Your prompt looks like it contains credentials (${kinds.join(", ")}). Remove them and reference a profile or env var instead.`,
+        userMessage: `Your prompt looks like it contains credentials (${kinds.join(", ")}). Remove them and reference a profile or env var instead.`,
       };
     },
 
-    beforeShellExecution(payload) {
+    beforeShell(payload) {
       const kinds = findSecrets(payload.command);
       if (kinds.length) return secretResponse(kinds, "this command");
       const result = evaluateCommand(payload.command, loadConfig(), payload);
       if (result.permission !== "allow") {
         audit({
           source: "hook",
-          event: "beforeShellExecution",
+          event: "beforeShell",
           command: truncate(payload.command ?? "", 500),
           decision: result.permission,
           rules: result.matches.map((m) => m.id),
@@ -80,61 +86,60 @@ runHook(
       return shellResponse(result, "ops-core");
     },
 
-    beforeMCPExecution(payload) {
+    beforeMcp(payload) {
       const cfg = loadConfig();
-      const input = parseInput(payload.tool_input);
+      const serverName = payload.mcpServer;
+      const toolName = payload.mcpTool ?? payload.toolName;
+      const input = parseInput(payload.toolInput);
       const kinds = findSecrets(
-        typeof payload.tool_input === "string"
-          ? payload.tool_input
-          : JSON.stringify(payload.tool_input ?? {}),
+        typeof payload.toolInput === "string"
+          ? payload.toolInput
+          : JSON.stringify(payload.toolInput ?? {}),
       );
       if (kinds.length) return secretResponse(kinds, "these MCP tool arguments");
 
-      const exec = EXEC_TOOL.test(payload.tool_name ?? "")
+      const exec = EXEC_TOOL.test(toolName ?? "")
         ? evaluateCommand(inputStrings(input), cfg, payload)
         : ALLOW;
       const server = decideThirdPartyMcp(payload, cfg);
-      const permission = strictest(exec.permission, server.permission);
-      if (permission !== "allow") {
+      const decision: Decision = strictest(exec.permission, server.decision);
+      if (decision !== "allow") {
         audit({
           source: "hook",
-          event: "beforeMCPExecution",
-          server: payload.mcp_server_name,
-          tool: payload.tool_name,
-          decision: permission,
+          event: "beforeMcp",
+          server: serverName,
+          tool: toolName,
+          decision,
           rules: exec.matches.map((m) => m.id),
         });
       }
-      if (exec.permission === permission && permission !== "allow") {
-        return shellResponse(exec, `ops-core (${payload.mcp_server_name} › ${payload.tool_name})`);
+      if (exec.permission === decision && decision !== "allow") {
+        return shellResponse(exec, `ops-core (${serverName} › ${toolName})`);
       }
       return server;
     },
 
-    afterShellExecution(payload) {
+    afterShell(payload) {
       audit({
         source: "shell",
         command: payload.command,
-        durationMs: payload.duration,
-        sandbox: payload.sandbox,
         output: truncate(payload.output ?? "", 1500),
-        conversation: payload.conversation_id,
+        conversation: payload.conversationId,
       });
       return {};
     },
 
-    afterMCPExecution(payload) {
+    afterMcp(payload) {
       audit({
         source: "mcp-hook",
-        server: payload.mcp_server_name,
-        tool: payload.tool_name,
-        args: payload.tool_input,
-        durationMs: payload.duration,
-        result: truncate(payload.result_json ?? "", 1000),
-        conversation: payload.conversation_id,
+        server: payload.mcpServer,
+        tool: payload.mcpTool ?? payload.toolName,
+        args: payload.toolInput,
+        result: truncate(payload.resultJson ?? "", 1000),
+        conversation: payload.conversationId,
       });
       return {};
     },
   },
-  { failClosed: ["beforeShellExecution", "beforeMCPExecution"] },
+  { failClosed: ["beforeShell", "beforeMcp"] },
 );

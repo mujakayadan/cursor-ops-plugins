@@ -1,11 +1,9 @@
 {
-  "name": "ops-plugins",
+  "name": "tickit",
+  "version": "1.13.0",
+  "description": "Canonical plugin toolkit for least-privilege agent operations: tiered MCP servers, guardrail hooks, skills, and evals.",
   "owner": {
     "name": "Muja Kayadan"
-  },
-  "metadata": {
-    "description": "Cursor plugin suite for least-privilege agent operations. Plugins expose tiered read/write MCP servers or local tools, with guardrail hooks, skills and evals. This file is the list of plugins.",
-    "version": "1.13.0"
   },
   "plugins": [
     {
@@ -99,6 +97,13 @@
     {
       "name": "ops-inhouse",
       "source": "./plugins/ops-inhouse"
+    },
+    {
+      "name": "ops-fs",
+      "source": "./plugins/ops-fs"
     }
-  ]
+  ],
+  "hub": {
+    "entry": "./scripts/hub.ts"
+  }
 }

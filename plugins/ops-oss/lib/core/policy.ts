@@ -2,10 +2,10 @@
 import { privilegedEnabled } from "./config.ts";
 import { redactDeep, truncate } from "./redact.ts";
 import type {
+  CanonicalHookInput,
+  CanonicalHookResult,
   Config,
   Decision,
-  HookPayload,
-  HookResponse,
   Provider,
   ShellRule,
   Tool,
@@ -153,7 +153,7 @@ export interface ShellEvaluation {
 export function evaluateShell(
   command: string | undefined,
   rules: readonly ShellRule[],
-  payload: HookPayload = {},
+  payload: CanonicalHookInput = { harness: "canonical", event: "beforeShell" },
 ): ShellEvaluation {
   const normalized = (command ?? "").replace(/\s+/g, " ");
   const matches = rules.filter((r) => r.re.test(normalized) && (!r.when || r.when(payload)));
@@ -164,17 +164,17 @@ export function evaluateShell(
 export function shellResponse(
   { permission, matches }: ShellEvaluation,
   label: string,
-): HookResponse {
-  if (permission === "allow") return { permission: "allow" };
+): CanonicalHookResult {
+  if (permission === "allow") return { decision: "allow" };
   const reasons = matches
     .filter((m) => m.decision === permission)
     .map((m) => `- ${m.reason} [${m.id}]`)
     .join("\n");
   const verb = permission === "deny" ? "blocked" : "requires approval";
   return {
-    permission,
-    user_message: `${label} guardrail: this command ${verb}.\n${reasons}`,
-    agent_message:
+    decision: permission,
+    userMessage: `${label} guardrail: this command ${verb}.\n${reasons}`,
+    agentMessage:
       permission === "deny"
         ? `Blocked by ${label} policy:\n${reasons}\nDo not retry or work around this. Explain the block to the user and propose a safer alternative.`
         : `${label} policy requires explicit user approval:\n${reasons}`,
@@ -209,53 +209,54 @@ export function ownServerPattern(providerId: string): RegExp {
 /** Decision for calls to this provider's own read/write MCP servers; null for any other server. */
 export function decideOwnMcp(
   provider: Provider,
-  payload: HookPayload,
+  payload: CanonicalHookInput,
   cfg: Config,
-): HookResponse | null {
-  const server = payload.mcp_server_name ?? "";
+): CanonicalHookResult | null {
+  const server = payload.mcpServer ?? "";
+  const toolName = payload.mcpTool ?? payload.toolName;
   const match = server.match(ownServerPattern(provider.id));
   if (!match) return null;
   const serverTier = match[2]?.toLowerCase();
-  const tool = provider.tools.find((t) => t.name === payload.tool_name);
+  const tool = provider.tools.find((t) => t.name === toolName);
   const label = provider.displayName;
 
   if (!tool) {
     return {
-      permission: "deny",
-      user_message: `${label}: unknown tool "${payload.tool_name}" on ${server}.`,
-      agent_message: "Unknown tool for this server; blocked by policy.",
+      decision: "deny",
+      userMessage: `${label}: unknown tool "${toolName}" on ${server}.`,
+      agentMessage: "Unknown tool for this server; blocked by policy.",
     };
   }
   if (serverTier === "read" && tool.tier !== "read") {
     return {
-      permission: "deny",
-      user_message: `${label}: ${tool.name} is not a read tool.`,
-      agent_message: "The read server may only run read tools.",
+      decision: "deny",
+      userMessage: `${label}: ${tool.name} is not a read tool.`,
+      agentMessage: "The read server may only run read tools.",
     };
   }
-  const summary = summarizeArgs(tool, parseToolInput(payload.tool_input));
+  const summary = summarizeArgs(tool, parseToolInput(payload.toolInput));
 
   switch (tool.tier) {
     case "read":
-      return { permission: "allow" };
+      return { decision: "allow" };
     case "write":
       return {
-        permission: "ask",
-        user_message: `${label} WRITE: ${tool.title}\n${summary}`,
-        agent_message: `${tool.name} changes ${label} state and needs user approval.`,
+        decision: "ask",
+        userMessage: `${label} WRITE: ${tool.title}\n${summary}`,
+        agentMessage: `${tool.name} changes ${label} state and needs user approval.`,
       };
     case "privileged":
       if (!privilegedEnabled(provider.id, cfg)) {
         return {
-          permission: "deny",
-          user_message: `${label}: privileged action ${tool.name} is disabled.`,
-          agent_message: `Privileged ${label} actions are disabled. Tell the user to set providers.${provider.id}.allowPrivileged=true in ~/.ops/config.json (or OPS_ALLOW_PRIVILEGED=1) if this is intended.`,
+          decision: "deny",
+          userMessage: `${label}: privileged action ${tool.name} is disabled.`,
+          agentMessage: `Privileged ${label} actions are disabled. Tell the user to set providers.${provider.id}.allowPrivileged=true in ~/.ops/config.json (or OPS_ALLOW_PRIVILEGED=1) if this is intended.`,
         };
       }
       return {
-        permission: "ask",
-        user_message: `${label} PRIVILEGED (high impact): ${tool.title}\n${summary}\nConfirm only if you have verified the exact target.`,
-        agent_message: `${tool.name} is a high-impact ${label} action and needs explicit user approval.`,
+        decision: "ask",
+        userMessage: `${label} PRIVILEGED (high impact): ${tool.title}\n${summary}\nConfirm only if you have verified the exact target.`,
+        agentMessage: `${tool.name} is a high-impact ${label} action and needs explicit user approval.`,
       };
     default: {
       const unreachable: never = tool.tier;
@@ -267,29 +268,33 @@ export function decideOwnMcp(
 const OWN_SERVER_ANY = /(^|[^a-z0-9])ops-[a-z0-9]+-(read|write)$/i;
 
 /** Decision for MCP servers not managed by the ops plugins (official vendor servers, user servers, ...). */
-export function decideThirdPartyMcp(payload: HookPayload, cfg: Config): HookResponse {
-  const server = payload.mcp_server_name;
+export function decideThirdPartyMcp(
+  payload: CanonicalHookInput,
+  cfg: Config,
+): CanonicalHookResult & { decision: Decision } {
+  const server = payload.mcpServer;
+  const toolName = payload.mcpTool ?? payload.toolName;
   const policy = cfg.thirdPartyMcp;
-  if (server && OWN_SERVER_ANY.test(server)) return { permission: "allow" };
+  if (server && OWN_SERVER_ANY.test(server)) return { decision: "allow" };
   if (!server) {
     return {
-      permission: "deny",
-      user_message: "MCP call without a server name was blocked.",
-      agent_message: "Unidentified MCP server; blocked by policy.",
+      decision: "deny",
+      userMessage: "MCP call without a server name was blocked.",
+      agentMessage: "Unidentified MCP server; blocked by policy.",
     };
   }
-  const normalized = tokens(payload.tool_name ?? "").join("_");
+  const normalized = tokens(toolName ?? "").join("_");
   const denied = policy.deniedTools.find((p) => new RegExp(p, "i").test(normalized));
   if (denied) {
     return {
-      permission: "deny",
-      user_message: `${server} › ${payload.tool_name} is a destructive tool and is blocked (thirdPartyMcp.deniedTools).`,
-      agent_message:
+      decision: "deny",
+      userMessage: `${server} › ${toolName} is a destructive tool and is blocked (thirdPartyMcp.deniedTools).`,
+      agentMessage:
         "Destroying databases, projects, clusters, buckets or repositories through MCP is not allowed. Do not retry with another tool or the CLI; explain the block to the user.",
     };
   }
   if (policy.trustedServers.some((p) => new RegExp(p, "i").test(server))) {
-    return { permission: "allow" };
+    return { decision: "allow" };
   }
 
   let effective: Record<ToolClass, Decision> = {
@@ -301,16 +306,16 @@ export function decideThirdPartyMcp(payload: HookPayload, cfg: Config): HookResp
   for (const [pattern, override] of Object.entries(policy.serverOverrides)) {
     if (new RegExp(pattern, "i").test(server)) effective = { ...effective, ...override };
   }
-  const tier = classifyToolName(payload.tool_name);
-  const permission = effective[tier];
-  if (permission === "allow") return { permission };
+  const tier = classifyToolName(toolName);
+  const decision = effective[tier];
+  if (decision === "allow") return { decision };
 
-  const args = truncate(JSON.stringify(redactDeep(parseToolInput(payload.tool_input))), 300);
+  const args = truncate(JSON.stringify(redactDeep(parseToolInput(payload.toolInput))), 300);
   return {
-    permission,
-    user_message: `${server} › ${payload.tool_name} classified as ${tier.toUpperCase()}.\n${args}`,
-    agent_message:
-      permission === "deny"
+    decision,
+    userMessage: `${server} › ${toolName} classified as ${tier.toUpperCase()}.\n${args}`,
+    agentMessage:
+      decision === "deny"
         ? `Third-party MCP policy blocks ${tier} tools on ${server}. Use the ops-* servers or ask the user.`
         : `Third-party MCP ${tier} tool requires user approval.`,
   };

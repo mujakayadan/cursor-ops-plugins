@@ -11,9 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { opsHome } from "./lib/core/config.ts";
-import { checkPath } from "./lib/core/paths.ts";
+import { checkPath, isWithinRoot } from "./lib/core/paths.ts";
 import {
   bool,
   int,
@@ -126,24 +126,22 @@ async function graph<T>(cli: Cli, req: GraphRequest): Promise<T> {
 }
 const seg = (id: string) => encodeURIComponent(id);
 
-function underRoot(path: string, root: string): boolean {
-  const rel = relative(resolve(root), path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 /** Validate and resolve local attachment paths (absolute, not under ops home, ≤ suite cap). */
-export function resolveMailAttachments(files: MailAttachment[]): ResolvedMailAttachment[] {
+export function resolveMailAttachments(
+  files: MailAttachment[],
+  allowedRoots?: string[],
+): ResolvedMailAttachment[] {
   if (files.length > ATTACHMENT_MAX_COUNT) {
     throw new ToolError(`at most ${ATTACHMENT_MAX_COUNT} attachments`);
   }
   const home = opsHome();
   return files.map((file, i) => {
-    const checked = checkPath(file.path, undefined, "msgraph");
+    const checked = checkPath(file.path, allowedRoots, "msgraph");
     if (!existsSync(checked)) {
       throw new ToolError(`attachments[${i}].path not found`);
     }
     const real = realpathSync(checked);
-    if (underRoot(real, home)) {
+    if (isWithinRoot(real, home)) {
       throw new ToolError(`attachments[${i}].path must not be under the ops home directory`);
     }
     const st = statSync(real);
@@ -768,8 +766,10 @@ const tools = [
     summarize: (a) =>
       `send email "${a.subject}" to ${listed(a.to)}${a.cc?.length ? `, cc ${listed(a.cc)}` : ""}${a.bcc?.length ? `, bcc ${listed(a.bcc)}` : ""}${attachmentSummary(a.attachments)}`,
     scope: (a, pcfg) => recipientScope([...a.to, ...(a.cc ?? []), ...(a.bcc ?? [])], pcfg),
-    run: async (a, { cli }) => {
-      const files = a.attachments?.length ? resolveMailAttachments(a.attachments) : [];
+    run: async (a, { cli, provider }) => {
+      const files = a.attachments?.length
+        ? resolveMailAttachments(a.attachments, provider.scope.allowedRoots)
+        : [];
       const needsSession = files.some((file) => file.size > ATTACHMENT_SIMPLE_MAX_BYTES);
       if (needsSession) {
         if (a.saveToSentItems === false) {
@@ -838,8 +838,11 @@ const tools = [
     ),
     summarize: (a) =>
       `save draft "${a.subject ?? ""}" to ${listed(a.to)}${attachmentSummary(a.attachments)}`,
-    run: async (a, { cli }) => {
-      const files = a.attachments?.length ? resolveMailAttachments(a.attachments) : [];
+    scope: (a, pcfg) => recipientScope([...(a.to ?? []), ...(a.cc ?? []), ...(a.bcc ?? [])], pcfg),
+    run: async (a, { cli, provider }) => {
+      const files = a.attachments?.length
+        ? resolveMailAttachments(a.attachments, provider.scope.allowedRoots)
+        : [];
       const simple = files
         .filter((file) => file.size <= ATTACHMENT_SIMPLE_MAX_BYTES)
         .map(simpleFileAttachment);
@@ -883,8 +886,8 @@ const tools = [
     summarize: (a) =>
       `attach ${a.attachments.length} file${a.attachments.length === 1 ? "" : "s"} to draft ${a.id.slice(-12)}${attachmentSummary(a.attachments)}`,
     scope: (a, pcfg, ctx) => existingMessageScope(a.id, pcfg, ctx, "draft"),
-    run: async (a, { cli }) => {
-      const files = resolveMailAttachments(a.attachments);
+    run: async (a, { cli, provider }) => {
+      const files = resolveMailAttachments(a.attachments, provider.scope.allowedRoots);
       await attachFilesToMessage(cli, a.id, files);
       return { id: a.id, attachments: files.map((file) => file.name) };
     },

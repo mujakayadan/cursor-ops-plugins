@@ -1,0 +1,105 @@
+{
+  "title": "tickit - Canonical Plugin Toolkit and Multi-Harness Runtime Topology",
+  "direction": "LR",
+  "nodes": [
+    {
+      "id": "canonical",
+      "icon": "generic.storage.Storage",
+      "label": "tickit Source (.litemcp/)"
+    },
+    {
+      "id": "templates",
+      "icon": "onprem.iac.Ansible",
+      "label": "Copier Templates"
+    },
+    {
+      "id": "compiler",
+      "icon": "programming.language.NodeJS",
+      "label": "litemcp compile"
+    },
+    {
+      "id": "cursor",
+      "icon": "onprem.client.Client",
+      "label": "Cursor (Full Hooks)"
+    },
+    {
+      "id": "antigravity",
+      "icon": "onprem.client.Client",
+      "label": "Antigravity (Full Hooks)"
+    },
+    {
+      "id": "claude_gemini",
+      "icon": "onprem.client.Client",
+      "label": "Claude / Gemini CLI (Hooks)"
+    },
+    {
+      "id": "rules_only",
+      "icon": "onprem.client.Client",
+      "label": "Codex / OpenCode / Copilot"
+    },
+    {
+      "id": "dispatch",
+      "icon": "programming.language.NodeJS",
+      "label": "litemcp dispatch Guardrails"
+    },
+    {
+      "id": "hub",
+      "icon": "onprem.compute.Server",
+      "label": "litemcp serve Read Hub"
+    },
+    {
+      "id": "write_mcp",
+      "icon": "programming.language.NodeJS",
+      "label": "Per-Harness Write MCP"
+    },
+    {
+      "id": "vault",
+      "icon": "onprem.security.Vault",
+      "label": "Credentials & Audit (~/.ops)"
+    },
+    {
+      "id": "clouds",
+      "icon": "aws.general.Users",
+      "label": "GitHub / Cloud / SaaS"
+    }
+  ],
+  "clusters": [
+    {
+      "label": "Local Workstation (127.0.0.1)",
+      "clusters": [
+        {
+          "label": "Canonical Authoring",
+          "nodes": ["canonical", "templates", "compiler"]
+        },
+        {
+          "label": "Compiled Harnesses",
+          "nodes": ["cursor", "antigravity", "claude_gemini", "rules_only"]
+        },
+        {
+          "label": "Shared Runtime & Guardrails",
+          "nodes": ["dispatch", "hub", "write_mcp", "vault"]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    { "from": "canonical", "to": "compiler", "label": "Reads .litemcp/*.json" },
+    { "from": "compiler", "to": "cursor", "label": "--to cursor" },
+    { "from": "compiler", "to": "antigravity", "label": "--to antigravity" },
+    { "from": "compiler", "to": "claude_gemini", "label": "--to claude/gemini" },
+    { "from": "compiler", "to": "rules_only", "label": "--to codex/opencode/copilot" },
+    { "from": "cursor", "to": "dispatch", "label": "Hooks (stdin)" },
+    { "from": "antigravity", "to": "dispatch", "label": "Hooks (stdin)" },
+    { "from": "claude_gemini", "to": "dispatch", "label": "Hooks (stdin)" },
+    { "from": "cursor", "to": "hub", "label": "Read HTTP + Bearer" },
+    { "from": "antigravity", "to": "hub", "label": "mcp-proxy HTTP" },
+    { "from": "claude_gemini", "to": "hub", "label": "Read HTTP / Proxy" },
+    { "from": "rules_only", "to": "hub", "label": "Read HTTP / Proxy" },
+    { "from": "canonical", "to": "hub", "label": "hub.entry (18 read handlers)" },
+    { "from": "cursor", "to": "write_mcp", "label": "Stdio write/privileged" },
+    { "from": "antigravity", "to": "write_mcp", "label": "Stdio write/privileged" },
+    { "from": "write_mcp", "to": "vault", "label": "Audit + tier creds" },
+    { "from": "hub", "to": "clouds", "label": "Read-only CLI/API" },
+    { "from": "write_mcp", "to": "clouds", "label": "Approved mutations" }
+  ]
+}

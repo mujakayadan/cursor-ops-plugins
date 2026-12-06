@@ -1,16 +1,154 @@
 [
-  { "name": "read tool allowed", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-msgraph-read", "tool_name": "msgraph_mail_list", "tool_input": "{}" }, "expect": { "permission": "allow" } },
-  { "name": "meeting time suggestions are read-only", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-msgraph-read", "tool_name": "msgraph_meeting_times_find", "tool_input": "{}" }, "expect": { "permission": "allow" } },
-  { "name": "sending mail asks", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-msgraph-write", "tool_name": "msgraph_mail_send", "tool_input": "{\"to\":[\"ana@contoso.com\"],\"subject\":\"Hi\",\"body\":\"Hello\"}" }, "expect": { "permission": "ask" } },
-  { "name": "creating an event asks", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-msgraph-write", "tool_name": "msgraph_event_create", "tool_input": "{}" }, "expect": { "permission": "ask" } },
-  { "name": "teams chat message asks", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-msgraph-write", "tool_name": "msgraph_chat_message_send", "tool_input": "{}" }, "expect": { "permission": "ask" } },
-  { "name": "namespaced plugin server name recognised", "event": "beforeMCPExecution", "input": { "mcp_server_name": "plugin-ops-msgraph-ops-msgraph-write", "tool_name": "msgraph_mail_reply", "tool_input": "{}" }, "expect": { "permission": "ask" } },
-  { "name": "allows m365 status", "event": "beforeShellExecution", "input": { "command": "m365 status" }, "expect": { "permission": "allow" } },
-  { "name": "allows m365 request GET", "event": "beforeShellExecution", "input": { "command": "m365 request --url \"@graph/me/messages?$top=5\"" }, "expect": { "permission": "allow" } },
-  { "name": "asks for m365 outlook mail send", "event": "beforeShellExecution", "input": { "command": "m365 outlook mail send --to ana@contoso.com --subject Hi --bodyContents x" }, "expect": { "permission": "ask" } },
-  { "name": "asks for m365 teams chat message send", "event": "beforeShellExecution", "input": { "command": "m365 teams chat message send --chatId 19:abc@thread.v2 --message hi" }, "expect": { "permission": "ask" } },
-  { "name": "asks for m365 request POST", "event": "beforeShellExecution", "input": { "command": "m365 request --method post --url \"@graph/me/sendMail\" --body \"{}\"" }, "expect": { "permission": "ask" } },
-  { "name": "asks for m365 request -m delete", "event": "beforeShellExecution", "input": { "command": "m365 request -m delete --url @graph/me/events/AAMk" }, "expect": { "permission": "ask" } },
-  { "name": "asks for m365 removal", "event": "beforeShellExecution", "input": { "command": "m365 outlook room remove --id x" }, "expect": { "permission": "ask" } },
-  { "name": "asks for m365 entra permission grant", "event": "beforeShellExecution", "input": { "command": "m365 entra app permission add --appId x --delegatedPermissions Mail.Send" }, "expect": { "permission": "ask" } }
+  {
+    "name": "read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-read",
+      "mcpTool": "msgraph_mail_list",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "meeting time suggestions are read-only",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-read",
+      "mcpTool": "msgraph_meeting_times_find",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "sending mail asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-write",
+      "mcpTool": "msgraph_mail_send",
+      "toolInput": "{\"to\":[\"ana@contoso.com\"],\"subject\":\"Hi\",\"body\":\"Hello\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "creating an event asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-write",
+      "mcpTool": "msgraph_event_create",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "teams chat message asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-write",
+      "mcpTool": "msgraph_chat_message_send",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "namespaced plugin server name recognised",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "plugin-ops-msgraph-ops-msgraph-write",
+      "mcpTool": "msgraph_mail_reply",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "allows m365 status",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 status"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "allows m365 request GET",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 request --url \"@graph/me/messages?$top=5\""
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "asks for m365 outlook mail send",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 outlook mail send --to ana@contoso.com --subject Hi --bodyContents x"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "asks for m365 teams chat message send",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 teams chat message send --chatId 19:abc@thread.v2 --message hi"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "asks for m365 request POST",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 request --method post --url \"@graph/me/sendMail\" --body \"{}\""
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "asks for m365 request -m delete",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 request -m delete --url @graph/me/events/AAMk"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "asks for m365 removal",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 outlook room remove --id x"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "asks for m365 entra permission grant",
+    "event": "beforeShell",
+    "input": {
+      "command": "m365 entra app permission add --appId x --delegatedPermissions Mail.Send"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  }
 ]

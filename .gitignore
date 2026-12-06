@@ -1,4 +1,5 @@
 node_modules/
+.ci-litemcp/
 .env
 .env.*
 !templates/**/.env.example
