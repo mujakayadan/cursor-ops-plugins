@@ -176,6 +176,8 @@
   {"name":"gitops: uppercase branch slug denied","event":"beforeShellExecution","input":{"command":"git switch -c mujakayadan/fix/Login"},"expect":{"permission":"deny"}},
   {"name":"gitops: git branch with bad name denied","event":"beforeShellExecution","input":{"command":"git branch wip"},"expect":{"permission":"deny"}},
   {"name":"gitops: worktree with bad branch denied","event":"beforeShellExecution","input":{"command":"git worktree add -b tmp ../tmp"},"expect":{"permission":"deny"}},
+  {"name":"gitops: quoted worktree branch allowed","event":"beforeShellExecution","input":{"command":"git -C ~/code/app worktree add -b \"octocat/feat/dedicated-worktree-root\" ../wt origin/dev"},"expect":{"permission":"allow"}},
+  {"name":"gitops: quoted bad worktree branch denied","event":"beforeShellExecution","input":{"command":"git -C ~/code/app worktree add -b \"tmp\" ../wt origin/dev"},"expect":{"permission":"deny"}},
   {"name":"gitops: conventional branch allowed","event":"beforeShellExecution","input":{"command":"git switch -c mujakayadan/fix/login-crash"},"expect":{"permission":"allow"}},
   {"name":"gitops: checkout -b with start point allowed","event":"beforeShellExecution","input":{"command":"git checkout -b octocat/chore/bump-deps origin/dev"},"expect":{"permission":"allow"}},
   {"name":"gitops: creating env branch allowed","event":"beforeShellExecution","input":{"command":"git checkout -b dev"},"expect":{"permission":"allow"}},
