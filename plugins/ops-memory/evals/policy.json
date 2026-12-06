@@ -24,6 +24,18 @@
     }
   },
   {
+    "name": "query is a read",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-memory-read",
+      "mcpTool": "memory_query",
+      "toolInput": "{\"where\":{\"scope\":\"user\",\"category\":\"preference\"}}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
     "name": "remember asks",
     "event": "beforeMcp",
     "input": {
