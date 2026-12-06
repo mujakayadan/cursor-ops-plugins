@@ -11,6 +11,7 @@ import {
   requestHarvest,
 } from "../packages/core/memory-harvest.ts";
 import type { CanonicalHookInput, Config } from "../packages/core/types.ts";
+import { remember } from "../plugins/ops-memory/graph.ts";
 
 const REVIEW_MARKER = "[ops-review]";
 
@@ -207,5 +208,44 @@ describe("user memory digest", () => {
   it("returns empty-graph guidance when the file is missing", () => {
     process.env.OPS_MEMORY_FILE = join(dir, "missing.json");
     assert.match(userMemoryDigest(), /empty/i);
+  });
+
+  it("reads active user-scope observations from memory.sqlite and ignores superseded ones", () => {
+    process.env.OPS_MEMORY_FILE = join(dir, "memory.sqlite");
+    remember({
+      entities: [
+        {
+          name: "Alex",
+          type: "person",
+          scope: "user",
+          category: "preference",
+          conflictKey: "pkg-manager",
+          observations: ["Prefers npm"],
+        },
+        {
+          name: "acme/app",
+          type: "project",
+          scope: "project:acme/app",
+          observations: ["Uses PostgreSQL"],
+        },
+      ],
+    });
+    remember({
+      entities: [
+        {
+          name: "Alex",
+          type: "person",
+          scope: "user",
+          category: "preference",
+          conflictKey: "pkg-manager",
+          observations: ["Prefers pnpm"],
+        },
+      ],
+    });
+    const digest = userMemoryDigest();
+    assert.match(digest, /Alex \(person\)/);
+    assert.match(digest, /Prefers pnpm/);
+    assert.doesNotMatch(digest, /Prefers npm/);
+    assert.doesNotMatch(digest, /PostgreSQL/);
   });
 });

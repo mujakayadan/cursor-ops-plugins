@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { resolveBinary } from "../packages/core/cli.ts";
 import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
 import control from "../plugins/ops-control/provider.ts";
+import { inhouseStatus, resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
+import { formatDuration } from "../plugins/ops-inhouse/login.ts";
 import { REPO_ROOT } from "./lib.ts";
 import {
   ensureServer,
@@ -25,9 +29,18 @@ const USAGE = `ops — manage the tickit plugin suite from the terminal
                           the shared read-tier MCP hub via litemcp serve (foreground by default)
   ops worktree add|list|remove …
                           linked checkouts for concurrent agents (ops worktree --help)
+  ops inhouse login [options]
+                          sign in to Inhouse and store token in ~/.ops/inhouse.token (ops inhouse login --help)
+  ops inhouse status [--json]
+                          check Inhouse token readiness, source, host, and expiration metadata
   ops install [--to <harness>] [--out <dir>] [--no-user-env]
                           set up ~/.ops/, the ops command, read hub token, and compile harness bundles
   ops uninstall           remove the ops command and read hub token`;
+
+const INHOUSE_USAGE = `ops inhouse — manage ops-inhouse authentication
+
+  ops inhouse login [options]   capture accessToken2 into ~/.ops/inhouse.token (ops inhouse login --help)
+  ops inhouse status [--json]   show live Inhouse token readiness, source, host, and expiration metadata`;
 
 const SCRIPTS = {
   setup: "setup.ts",
@@ -36,8 +49,14 @@ const SCRIPTS = {
   uninstall: "install.ts",
 } as const;
 
-type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree";
-const COMMANDS: readonly string[] = [...Object.keys(SCRIPTS), "status", "serve", "worktree"];
+type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree" | "inhouse";
+const COMMANDS: readonly string[] = [
+  ...Object.keys(SCRIPTS),
+  "status",
+  "serve",
+  "worktree",
+  "inhouse",
+];
 
 function script(file: string, args: string[]): number {
   const result = spawnSync(process.execPath, [join(REPO_ROOT, "scripts", file), ...args], {
@@ -87,6 +106,100 @@ async function status(): Promise<number> {
     console.log(`  ${p.name.padEnd(18)} ${p.version.padEnd(8)} ${flags.join(", ")}`);
   }
   return 0;
+}
+
+export function formatInhouseStatusReport(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): {
+  json: Record<string, unknown>;
+  lines: string[];
+} {
+  const st = inhouseStatus(env, nowMs);
+  const res = resolveInhouseToken(env, nowMs);
+  const json = {
+    ...st,
+    tokenPath: res.tokenPath,
+    malformed: res.malformed,
+    reason: res.reason,
+  };
+
+  const state = st.ready
+    ? "ready"
+    : res.malformed
+      ? `malformed${res.reason ? ` (${res.reason})` : ""}`
+      : st.expired
+        ? "expired"
+        : "not signed in";
+  const sourceDesc =
+    st.source === "file"
+      ? `file (${res.tokenPath})`
+      : st.source === "env"
+        ? "env (INHOUSE_ACCESS_TOKEN)"
+        : `none (checked INHOUSE_ACCESS_TOKEN and ${res.tokenPath})`;
+
+  const lines = [`status  ${state}`, `source  ${sourceDesc}`];
+  if (st.host) lines.push(`host    ${st.host}`);
+  if (st.expiresAt) {
+    const ttl =
+      st.expiresInSeconds === null
+        ? ""
+        : st.expired
+          ? ` (${formatDuration(st.expiresInSeconds)} ago)`
+          : ` (in ${formatDuration(st.expiresInSeconds)})`;
+    lines.push(`expires ${st.expiresAt}${ttl}`);
+  }
+  if (st.staleEnvIgnored) {
+    lines.push(`env     ignored stale INHOUSE_ACCESS_TOKEN in favor of ${res.tokenPath}`);
+  }
+  if (!st.ready) {
+    lines.push("fix     run `ops inhouse login`");
+  }
+  return { json, lines };
+}
+
+function inhouseCmd(args: string[]): number {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case "login": {
+      const result = spawnSync(
+        process.execPath,
+        [join(REPO_ROOT, "plugins", "ops-inhouse", "login.ts"), ...rest],
+        { stdio: "inherit" },
+      );
+      return result.status ?? 1;
+    }
+    case "status": {
+      let jsonFlag = false;
+      for (const arg of rest) {
+        if (arg === "--json") {
+          jsonFlag = true;
+        } else if (arg === "--help" || arg === "-h") {
+          console.log(INHOUSE_USAGE);
+          return 0;
+        } else {
+          console.error(`Unknown option "${arg}"\n\n${INHOUSE_USAGE}`);
+          return 64;
+        }
+      }
+      const report = formatInhouseStatusReport();
+      if (jsonFlag) {
+        console.log(JSON.stringify(report.json, null, 2));
+      } else {
+        console.log(report.lines.join("\n"));
+      }
+      return 0;
+    }
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(INHOUSE_USAGE);
+      return 0;
+    default:
+      console.error(`Unknown inhouse subcommand "${sub}"\n\n${INHOUSE_USAGE}`);
+      return 64;
+  }
 }
 
 async function stopOrReport(): Promise<boolean> {
@@ -139,6 +252,8 @@ async function main(command: Command, args: string[]): Promise<number> {
       return serve(args);
     case "worktree":
       return worktree(args);
+    case "inhouse":
+      return inhouseCmd(args);
     case "uninstall":
       return script(SCRIPTS.uninstall, ["--uninstall", ...args]);
     case "setup":
@@ -152,10 +267,13 @@ async function main(command: Command, args: string[]): Promise<number> {
   }
 }
 
-const [command, ...rest] = process.argv.slice(2);
-if (command !== undefined && COMMANDS.includes(command)) {
-  process.exitCode = await main(command as Command, rest);
-} else {
-  console.log(USAGE);
-  process.exitCode = command === undefined || command === "help" || command === "--help" ? 0 : 64;
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command !== undefined && COMMANDS.includes(command)) {
+    process.exitCode = await main(command as Command, rest);
+  } else {
+    console.log(USAGE);
+    process.exitCode = command === undefined || command === "help" || command === "--help" ? 0 : 64;
+  }
 }

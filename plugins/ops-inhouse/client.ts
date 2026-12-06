@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { opsHome } from "./lib/core/config.ts";
 import { isWithinRoot } from "./lib/core/paths.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
@@ -7,24 +7,323 @@ import { ToolError } from "./lib/core/schema-helpers.ts";
 const DEFAULT_API = "https://api.inhouse.ai";
 const TIMEOUT_MS = 60_000;
 const REPLY_TIMEOUT_MS = 45_000;
+const CREATE_THREAD_TIMEOUT_MS = 30_000;
+const ATTACHMENT_POLL_INTERVAL_MS = 1_000;
+const ATTACHMENT_POLL_TIMEOUT_MS = 20_000;
+const WAIT_MIN_SECONDS = 5;
+const WAIT_MAX_SECONDS = 50;
+const WAIT_DEFAULT_SECONDS = 35;
+const WAIT_POLL_INTERVAL_MS = 2_500;
 const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 const REPLY_MAX_CHARS = 16_000;
 const STORAGE_ID_MAX = 20;
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+const SAFE_VERSION_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const JWT_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
+const MAX_DATE_MS = 8.64e15;
+
+export type InhouseTokenSource = "env" | "file" | "none";
+
+export interface InhouseTokenMetadata {
+  /** True when the token is a 3-segment base64url JWT with JSON header/payload and valid numeric claims. */
+  valid: boolean;
+  /** True when `exp` is present and at or before the current time. */
+  expired: boolean;
+  /** ISO-8601 UTC timestamp for `exp`, or null when absent/invalid. */
+  expiresAt: string | null;
+  /** Whole seconds remaining until `exp` (negative when expired), or null when `exp` is absent/invalid. */
+  expiresInSeconds: number | null;
+  /** Numeric `exp` claim (Unix seconds), or null. */
+  exp: number | null;
+  /** Numeric `iat` claim (Unix seconds), or null. */
+  iat: number | null;
+  /** Non-empty string `sub` claim, or null. */
+  sub: string | null;
+  /** Validation failure reason when `valid` is false, else null. */
+  reason: string | null;
+}
+
+export interface InhouseTokenResolution {
+  /** True when a valid, non-expired token is available. */
+  ready: boolean;
+  /** Selected token source (`env`, `file`, or `none`). */
+  source: InhouseTokenSource;
+  /** True when `INHOUSE_ACCESS_TOKEN` was present but ignored in favor of a valid/newer token file. */
+  staleEnvIgnored: boolean;
+  /** True when the selected token is expired. */
+  expired: boolean;
+  /** True when a token was present in the selected source but failed JWT validation. */
+  malformed: boolean;
+  /** ISO-8601 UTC timestamp for `exp`, or null. */
+  expiresAt: string | null;
+  /** Whole seconds remaining until `exp`, or null. */
+  expiresInSeconds: number | null;
+  /** Numeric `exp` claim (Unix seconds), or null. */
+  exp: number | null;
+  /** Numeric `iat` claim (Unix seconds), or null. */
+  iat: number | null;
+  /** Non-empty string `sub` claim, or null. */
+  sub: string | null;
+  /** Validation failure reason when `malformed` is true, else null. */
+  reason: string | null;
+  /** Path checked for the live token file. */
+  tokenPath: string;
+}
 
 export interface InhouseStatus {
   ready: boolean;
   host: string | null;
+  source: InhouseTokenSource;
+  expired: boolean;
+  expiresAt: string | null;
+  expiresInSeconds: number | null;
+  staleEnvIgnored: boolean;
 }
 
 interface Endpoint {
   base: string;
   token: string;
   host: string;
+  source: Exclude<InhouseTokenSource, "none">;
 }
 
-function endpoint(env: NodeJS.ProcessEnv = process.env): Endpoint | null {
-  const token = env.INHOUSE_ACCESS_TOKEN?.trim() ?? "";
-  if (!token) return null;
+function resolveOpsHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.OPS_HOME?.trim() || opsHome();
+}
+
+/** Path to the live Inhouse token file (`~/.ops/inhouse.token`, honoring `OPS_HOME`). */
+export function inhouseTokenPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveOpsHome(env), "inhouse.token");
+}
+
+function stripBearer(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed.toLowerCase().startsWith("bearer ") ? trimmed.slice(7).trim() : trimmed;
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> | null {
+  // Base64url lengths of 4n+1 cannot represent whole bytes.
+  if (!JWT_SEGMENT_RE.test(segment) || segment.length % 4 === 1) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
+    return isRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function invalidMetadata(reason: string): InhouseTokenMetadata {
+  return {
+    valid: false,
+    expired: false,
+    expiresAt: null,
+    expiresInSeconds: null,
+    exp: null,
+    iat: null,
+    sub: null,
+    reason,
+  };
+}
+
+/**
+ * Decode and validate an Inhouse JWT payload locally (`exp`/`iat`/`sub` metadata only).
+ * Never logs or returns the raw token string.
+ */
+export function inspectInhouseToken(rawToken: string, nowMs = Date.now()): InhouseTokenMetadata {
+  const token = stripBearer(rawToken);
+  if (!token) return invalidMetadata("token is empty");
+
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    return invalidMetadata("token must have 3 base64url JWT segments");
+  }
+  const [headerSeg, payloadSeg, sigSeg] = parts;
+  if (!headerSeg || !payloadSeg || !sigSeg || !JWT_SEGMENT_RE.test(sigSeg)) {
+    return invalidMetadata("token must have 3 valid base64url JWT segments");
+  }
+
+  const header = decodeBase64UrlJson(headerSeg);
+  if (!header) return invalidMetadata("JWT header is not valid base64url JSON");
+  const payload = decodeBase64UrlJson(payloadSeg);
+  if (!payload) return invalidMetadata("JWT payload is not valid base64url JSON");
+
+  let exp: number | null = null;
+  if (payload.exp !== undefined) {
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+      return invalidMetadata("JWT exp claim must be a finite number");
+    }
+    const ms = payload.exp * 1000;
+    if (!Number.isFinite(ms) || Math.abs(ms) > MAX_DATE_MS) {
+      return invalidMetadata("JWT exp claim is out of valid date range");
+    }
+    exp = payload.exp;
+  }
+
+  let iat: number | null = null;
+  if (payload.iat !== undefined) {
+    if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat)) {
+      return invalidMetadata("JWT iat claim must be a finite number");
+    }
+    iat = payload.iat;
+  }
+
+  const sub = optionalString(payload.sub);
+  if (exp === null) {
+    return {
+      valid: true,
+      expired: false,
+      expiresAt: null,
+      expiresInSeconds: null,
+      exp: null,
+      iat,
+      sub,
+      reason: null,
+    };
+  }
+
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const expiresInSeconds = Math.floor(exp - nowSeconds);
+  const expired = exp <= nowSeconds;
+  return {
+    valid: true,
+    expired,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    expiresInSeconds,
+    exp,
+    iat,
+    sub,
+    reason: null,
+  };
+}
+
+function readTokenFile(filePath: string): string {
+  try {
+    return readFileSync(filePath, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function isUsableToken(meta: InhouseTokenMetadata | null): boolean {
+  return Boolean(meta?.valid && !meta.expired);
+}
+
+function isFileNewer(fileMeta: InhouseTokenMetadata, envMeta: InhouseTokenMetadata): boolean {
+  if (fileMeta.iat !== null && envMeta.iat !== null && fileMeta.iat !== envMeta.iat) {
+    return fileMeta.iat > envMeta.iat;
+  }
+  if (fileMeta.exp !== null && envMeta.exp !== null && fileMeta.exp !== envMeta.exp) {
+    return fileMeta.exp > envMeta.exp;
+  }
+  return false;
+}
+
+interface InternalTokenResolution {
+  token: string | null;
+  resolution: InhouseTokenResolution;
+}
+
+function buildResolution(
+  source: InhouseTokenSource,
+  meta: InhouseTokenMetadata | null,
+  staleEnvIgnored: boolean,
+  tokenPath: string,
+): InhouseTokenResolution {
+  if (!meta || source === "none") {
+    return {
+      ready: false,
+      source: "none",
+      staleEnvIgnored: false,
+      expired: false,
+      malformed: false,
+      expiresAt: null,
+      expiresInSeconds: null,
+      exp: null,
+      iat: null,
+      sub: null,
+      reason: null,
+      tokenPath,
+    };
+  }
+  return {
+    ready: meta.valid && !meta.expired,
+    source,
+    staleEnvIgnored,
+    expired: meta.expired,
+    malformed: !meta.valid,
+    expiresAt: meta.expiresAt,
+    expiresInSeconds: meta.expiresInSeconds,
+    exp: meta.exp,
+    iat: meta.iat,
+    sub: meta.sub,
+    reason: meta.reason,
+    tokenPath,
+  };
+}
+
+function resolveAuth(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InternalTokenResolution {
+  const tokenPath = inhouseTokenPath(env);
+  const envClean = stripBearer(env.INHOUSE_ACCESS_TOKEN ?? "");
+  const fileClean = stripBearer(readTokenFile(tokenPath));
+  const envMeta = envClean ? inspectInhouseToken(envClean, nowMs) : null;
+  const fileMeta = fileClean ? inspectInhouseToken(fileClean, nowMs) : null;
+
+  if (!envMeta && !fileMeta) {
+    return { token: null, resolution: buildResolution("none", null, false, tokenPath) };
+  }
+
+  // Prefer a valid file over an expired/malformed or older env token so live logins work without restart.
+  if (
+    fileMeta &&
+    isUsableToken(fileMeta) &&
+    (!isUsableToken(envMeta) || (envMeta !== null && isFileNewer(fileMeta, envMeta)))
+  ) {
+    return {
+      token: fileClean,
+      resolution: buildResolution("file", fileMeta, Boolean(envClean), tokenPath),
+    };
+  }
+
+  if (isUsableToken(envMeta)) {
+    return {
+      token: envClean,
+      resolution: buildResolution("env", envMeta, false, tokenPath),
+    };
+  }
+
+  if (envMeta && fileMeta) {
+    if ((!envMeta.valid && fileMeta.valid) || isFileNewer(fileMeta, envMeta)) {
+      return {
+        token: null,
+        resolution: buildResolution("file", fileMeta, false, tokenPath),
+      };
+    }
+    return {
+      token: null,
+      resolution: buildResolution("env", envMeta, false, tokenPath),
+    };
+  }
+
+  if (fileMeta) {
+    return { token: null, resolution: buildResolution("file", fileMeta, false, tokenPath) };
+  }
+  return { token: null, resolution: buildResolution("env", envMeta, false, tokenPath) };
+}
+
+/**
+ * Resolve the active Inhouse token source and JWT metadata per call without returning the raw token.
+ */
+export function resolveInhouseToken(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InhouseTokenResolution {
+  return resolveAuth(env, nowMs).resolution;
+}
+
+function parseApiUrl(env: NodeJS.ProcessEnv): URL {
   const raw = env.INHOUSE_API_URL?.trim() || DEFAULT_API;
   let url: URL;
   try {
@@ -36,16 +335,67 @@ function endpoint(env: NodeJS.ProcessEnv = process.env): Endpoint | null {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
     throw new ToolError("INHOUSE_API_URL must be https, or http on localhost");
   }
-  return { base: url.origin.replace(/\/$/, ""), token, host: url.host };
+  return url;
 }
 
-export function inhouseStatus(env: NodeJS.ProcessEnv = process.env): InhouseStatus {
-  try {
-    const ep = endpoint(env);
-    return { ready: Boolean(ep), host: ep?.host ?? null };
-  } catch {
-    return { ready: false, host: null };
+function authRemediation(source: InhouseTokenSource): string {
+  const staleHint =
+    source === "env" || source === "file"
+      ? " If INHOUSE_ACCESS_TOKEN is set in a parent process environment, `ops inhouse login` writes a newer ~/.ops/inhouse.token that overrides stale env tokens automatically (or unset INHOUSE_ACCESS_TOKEN)."
+      : "";
+  return `Run \`ops inhouse login\` in your terminal to save a fresh token to ~/.ops/inhouse.token (takes effect immediately, no restart needed).${staleHint} Never paste the token into chat.`;
+}
+
+function requireEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoint {
+  const url = parseApiUrl(env);
+  const { token, resolution } = resolveAuth(env);
+  if (resolution.source === "none") {
+    throw new ToolError(`Inhouse is not signed in. ${authRemediation("none")}`);
   }
+  const sourceLabel = resolution.source === "env" ? "INHOUSE_ACCESS_TOKEN" : "~/.ops/inhouse.token";
+  if (resolution.expired) {
+    const at = resolution.expiresAt ? ` at ${resolution.expiresAt}` : "";
+    throw new ToolError(
+      `Inhouse token from ${sourceLabel} expired${at}. ${authRemediation(resolution.source)}`,
+    );
+  }
+  if (resolution.malformed || !token) {
+    const why = resolution.reason ? ` (${resolution.reason})` : "";
+    throw new ToolError(
+      `Inhouse token from ${sourceLabel} is malformed${why}. ${authRemediation(resolution.source)}`,
+    );
+  }
+  return {
+    base: url.origin.replace(/\/$/, ""),
+    token,
+    host: url.host,
+    source: resolution.source,
+  };
+}
+
+export function inhouseStatus(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): InhouseStatus {
+  const res = resolveInhouseToken(env, nowMs);
+  let host: string | null = null;
+  let validUrl = true;
+  if (res.source !== "none") {
+    try {
+      host = parseApiUrl(env).host;
+    } catch {
+      validUrl = false;
+    }
+  }
+  return {
+    ready: validUrl && res.ready,
+    host,
+    source: res.source,
+    expired: res.expired,
+    expiresAt: res.expiresAt,
+    expiresInSeconds: res.expiresInSeconds,
+    staleEnvIgnored: res.staleEnvIgnored,
+  };
 }
 
 async function api<T>(
@@ -54,12 +404,7 @@ async function api<T>(
   body?: unknown,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<T> {
-  const ep = endpoint(env);
-  if (!ep) {
-    throw new ToolError(
-      "Set INHOUSE_ACCESS_TOKEN to a Bearer access token from a signed-in Inhouse session. Do not paste the token into chat.",
-    );
-  }
+  const ep = requireEndpoint(env);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${ep.token}`,
     Accept: "application/json",
@@ -92,9 +437,11 @@ async function api<T>(
         : typeof data === "string"
           ? data
           : text.slice(0, 200);
-    throw new ToolError(
-      `${ep.host} ${method} ${path} returned ${res.status}${detail ? `: ${detail}` : ""}`,
-    );
+    const baseMsg = `${ep.host} ${method} ${path} returned ${res.status}${detail ? `: ${detail}` : ""}`;
+    if (res.status === 401 || res.status === 403) {
+      throw new ToolError(`${baseMsg}. ${authRemediation(ep.source)}`);
+    }
+    throw new ToolError(baseMsg);
   }
   return data as T;
 }
@@ -115,6 +462,24 @@ function optionalString(value: unknown): string | null {
 
 function optionalNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function requireSafeId(value: string, field: string): string {
+  const trimmed = value.trim();
+  if (!SAFE_ID_RE.test(trimmed)) {
+    throw new ToolError(`${field} has an invalid format`);
+  }
+  return trimmed;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function authErrorSuffix(detail: string, source: Endpoint["source"]): string {
+  return /unauthori|forbidden|401|403|expired|invalid token/i.test(detail)
+    ? `. ${authRemediation(source)}`
+    : "";
 }
 
 /** Account summary from GET /api/user/get-metadata. */
@@ -139,11 +504,148 @@ export function documentLibrary(env?: NodeJS.ProcessEnv) {
   return api<unknown>("GET", "/api/user/document-library", undefined, env);
 }
 
-export function listMessages(threadId: string, source = "ops", env?: NodeJS.ProcessEnv) {
+export async function listMessages(threadId: string, source = "ops", env?: NodeJS.ProcessEnv) {
+  const id = requireSafeId(threadId, "threadId");
   const q = encodeURIComponent(source);
   return api<unknown>(
     "GET",
-    `/api/thread/${encodeURIComponent(threadId)}/list-messages?source=${q}`,
+    `/api/thread/${encodeURIComponent(id)}/list-messages?source=${q}`,
+    undefined,
+    env,
+  );
+}
+
+export interface InhouseThreadStatus {
+  threadId: string;
+  aiProcessing: boolean;
+  action: string | null;
+  threadStatus: string | null;
+}
+
+export interface WaitForThreadResult {
+  threadId: string;
+  completed: boolean;
+  action: string | null;
+  threadStatus: string | null;
+  aiProcessing: boolean;
+  messages?: unknown;
+  hint?: string;
+}
+
+/** Thread processing state from GET /api/thread/{id}/status. */
+export async function getThreadStatus(
+  threadId: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<InhouseThreadStatus> {
+  const id = requireSafeId(threadId, "threadId");
+  const raw = await api<Record<string, unknown>>(
+    "GET",
+    `/api/thread/${encodeURIComponent(id)}/status`,
+    undefined,
+    env,
+  );
+  return {
+    threadId: optionalString(raw.thread_id) ?? id,
+    aiProcessing: Boolean(raw.ai_processing),
+    action: optionalString(raw.action),
+    threadStatus: optionalString(raw.thread_status),
+  };
+}
+
+function clampWaitSeconds(seconds: number | undefined): number {
+  if (seconds === undefined || !Number.isFinite(seconds)) return WAIT_DEFAULT_SECONDS;
+  return Math.min(WAIT_MAX_SECONDS, Math.max(WAIT_MIN_SECONDS, Math.round(seconds)));
+}
+
+function isThreadFailed(status: InhouseThreadStatus): boolean {
+  return (
+    status.action?.toUpperCase() === "ERROR" || status.threadStatus?.toLowerCase() === "failed"
+  );
+}
+
+function isThreadReady(status: InhouseThreadStatus): boolean {
+  return !status.aiProcessing && status.action?.toUpperCase() !== "WAIT";
+}
+
+/**
+ * Poll GET /api/thread/{id}/status until AI processing completes or the clamped timeout
+ * (5..50s, default 35s) elapses. Returns messages when ready, or completed: false on timeout.
+ */
+export async function waitForThread(
+  threadId: string,
+  timeoutSeconds?: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<WaitForThreadResult> {
+  const id = requireSafeId(threadId, "threadId");
+  const waitSeconds = clampWaitSeconds(timeoutSeconds);
+  const deadline = Date.now() + waitSeconds * 1000;
+
+  let status = await getThreadStatus(id, env);
+  if (isThreadFailed(status)) {
+    throw new ToolError(
+      `Inhouse thread ${id} failed (action=${status.action ?? "none"}, status=${status.threadStatus ?? "none"})`,
+    );
+  }
+
+  while (!isThreadReady(status) && Date.now() < deadline) {
+    await sleep(Math.min(WAIT_POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())));
+    status = await getThreadStatus(id, env);
+    if (isThreadFailed(status)) {
+      throw new ToolError(
+        `Inhouse thread ${id} failed (action=${status.action ?? "none"}, status=${status.threadStatus ?? "none"})`,
+      );
+    }
+  }
+
+  if (isThreadReady(status)) {
+    const messages = await listMessages(id, "ops", env);
+    return {
+      threadId: id,
+      completed: true,
+      action: status.action,
+      threadStatus: status.threadStatus,
+      aiProcessing: status.aiProcessing,
+      messages,
+    };
+  }
+
+  return {
+    threadId: id,
+    completed: false,
+    action: status.action,
+    threadStatus: status.threadStatus,
+    aiProcessing: status.aiProcessing,
+    hint: `Inhouse is still processing thread ${id} after ${waitSeconds}s; call inhouse_thread_wait again to continue waiting.`,
+  };
+}
+
+/** Read document text from GET /api/thread/{id}/document/get-text/{docId}. */
+export async function getDocumentText(
+  threadId: string,
+  docId: string,
+  version?: number | string,
+  env?: NodeJS.ProcessEnv,
+) {
+  const id = requireSafeId(threadId, "threadId");
+  const doc = requireSafeId(docId, "docId");
+  let query = "";
+  if (version !== undefined) {
+    if (typeof version === "number") {
+      if (!Number.isInteger(version) || version < 1) {
+        throw new ToolError("version must be a positive integer");
+      }
+      query = `?version=${encodeURIComponent(String(version))}`;
+    } else {
+      const cleanVersion = version.trim();
+      if (!SAFE_VERSION_RE.test(cleanVersion) || cleanVersion.includes("..")) {
+        throw new ToolError("version has an invalid format");
+      }
+      query = `?version=${encodeURIComponent(cleanVersion)}`;
+    }
+  }
+  return api<unknown>(
+    "GET",
+    `/api/thread/${encodeURIComponent(id)}/document/get-text/${encodeURIComponent(doc)}${query}`,
     undefined,
     env,
   );
@@ -177,7 +679,28 @@ function pickStorageId(data: PresignResponse): string {
     (typeof data.id === "string" && data.id) ||
     (typeof data.attachment_id === "string" && data.attachment_id);
   if (!id) throw new ToolError("presign response missing storage id");
-  return id;
+  return requireSafeId(id, "storageId");
+}
+
+interface AttachmentCompleteResponse {
+  upload_confirmed?: unknown;
+  status?: unknown;
+}
+
+interface AttachmentStatusResponse {
+  status?: unknown;
+  error?: unknown;
+  message?: unknown;
+}
+
+function isAttachmentFailed(status: string): boolean {
+  const normalized = status.toLowerCase();
+  return normalized === "failed" || normalized === "error";
+}
+
+function isAttachmentPending(status: string): boolean {
+  const normalized = status.toLowerCase();
+  return normalized === "pending" || normalized === "processing";
 }
 
 async function uploadPresignedBytes(
@@ -216,14 +739,14 @@ async function uploadPresignedBytes(
   if (!res.ok) throw new ToolError(`upload returned ${res.status}`);
 }
 
-/** Presign, upload bytes (S3 POST policy or PUT), complete. Returns storage id and file name. */
+/** Presign, upload bytes (S3 POST policy or PUT), complete, and poll attachment status until ready. */
 export async function uploadFile(
   absolutePath: string,
   name: string | undefined,
   env?: NodeJS.ProcessEnv,
-): Promise<{ storageId: string; name: string; bytes: number }> {
+): Promise<{ storageId: string; name: string; bytes: number; status: string }> {
   const real = realpathSync(absolutePath);
-  if (isWithinRoot(real, opsHome())) {
+  if (isWithinRoot(real, opsHome()) || isWithinRoot(real, resolveOpsHome(env))) {
     throw new ToolError("path must not be under the ops home directory");
   }
   const st = statSync(real);
@@ -247,8 +770,48 @@ export async function uploadFile(
   const uploadUrl = pickUploadUrl(data);
   const storageId = pickStorageId(data);
   await uploadPresignedBytes(uploadUrl, readFileSync(real), fileName, data.upload_fields);
-  await api("POST", `/api/attachments/${encodeURIComponent(storageId)}/complete`, null, env);
-  return { storageId, name: fileName, bytes: st.size };
+  const complete = await api<AttachmentCompleteResponse | null>(
+    "POST",
+    `/api/attachments/${encodeURIComponent(storageId)}/complete`,
+    null,
+    env,
+  );
+  if (complete && complete.upload_confirmed === false && !optionalString(complete.status)) {
+    throw new ToolError(`attachment upload ${storageId} was not confirmed`);
+  }
+
+  let status = optionalString(complete?.status) ?? "ready";
+  if (isAttachmentFailed(status)) {
+    throw new ToolError(`attachment processing failed (${status})`);
+  }
+
+  if (isAttachmentPending(status)) {
+    const deadline = Date.now() + ATTACHMENT_POLL_TIMEOUT_MS;
+    while (isAttachmentPending(status) && Date.now() < deadline) {
+      await sleep(Math.min(ATTACHMENT_POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())));
+      const check = await api<AttachmentStatusResponse | null>(
+        "GET",
+        `/api/${encodeURIComponent(storageId)}/check-attachment-status`,
+        undefined,
+        env,
+      );
+      const nextStatus = optionalString(check?.status);
+      if (nextStatus) status = nextStatus;
+      if (isAttachmentFailed(status)) {
+        const detail = optionalString(check?.error) ?? optionalString(check?.message);
+        throw new ToolError(
+          `attachment processing failed (${status})${detail ? `: ${detail}` : ""}`,
+        );
+      }
+    }
+    if (isAttachmentPending(status)) {
+      throw new ToolError(
+        `attachment ${storageId} is still ${status} after ${ATTACHMENT_POLL_TIMEOUT_MS / 1000}s`,
+      );
+    }
+  }
+
+  return { storageId, name: fileName, bytes: st.size, status };
 }
 
 /** Map https API origin to the SPA websocket base (wss://host). */
@@ -261,6 +824,28 @@ export function websocketBase(apiBase: string): string {
 /** Random id matching the SPA's createMessage trigger_ws_message_id. */
 export function triggerId(): string {
   return (Math.random() + 1).toString(36).substring(2, 8);
+}
+
+export interface CreateThreadFrame {
+  action: "chat/create-thread";
+  payload: {
+    gpt_context_id?: string;
+  };
+  trigger_ws_message_id: string;
+}
+
+/** Build the SPA websocket frame for opening a new Inhouse thread. */
+export function buildCreateThreadFrame(
+  gptContextId?: string,
+  id: string = triggerId(),
+): CreateThreadFrame {
+  const payload: CreateThreadFrame["payload"] = {};
+  if (gptContextId?.trim()) payload.gpt_context_id = gptContextId.trim();
+  return {
+    action: "chat/create-thread",
+    payload,
+    trigger_ws_message_id: id,
+  };
 }
 
 export interface AddMessageFrame {
@@ -300,10 +885,232 @@ function frameError(data: Record<string, unknown>): string | null {
   const payload = data.payload;
   if (!isRecord(payload)) return null;
   if (typeof payload.error === "string" && payload.error.trim()) return payload.error.trim();
-  if (typeof payload.message === "string" && /error|fail|denied|limit/i.test(payload.message)) {
+  if (typeof payload.reason === "string" && payload.reason.trim()) return payload.reason.trim();
+  if (typeof payload.code === "string" && payload.code.trim()) return payload.code.trim();
+  if (
+    typeof payload.message === "string" &&
+    /error|fail|denied|limit|unauthori|forbidden|401|403|expired|invalid/i.test(payload.message)
+  ) {
     return payload.message.trim();
   }
   return null;
+}
+
+function createThreadErrorDetail(data: Record<string, unknown>): string | null {
+  const payload = isRecord(data.payload) ? data.payload : null;
+  if (payload) {
+    const parts = [
+      optionalString(payload.error),
+      optionalString(payload.reason),
+      optionalString(payload.code),
+    ].filter((v): v is string => Boolean(v));
+    const msg = optionalString(payload.message);
+    if (
+      msg &&
+      !parts.includes(msg) &&
+      (data.action === "chat/thread-not-created" ||
+        /error|fail|denied|limit|unauthori|forbidden|401|403|expired|invalid/i.test(msg))
+    ) {
+      parts.push(msg);
+    }
+    if (parts.length > 0) return parts.join(": ");
+  }
+  return data.action === "chat/thread-not-created" ? "chat/thread-not-created" : null;
+}
+
+interface WsRequestContext<T> {
+  action: string;
+  trigger: string;
+  ep: Endpoint;
+  finish: (value: T) => void;
+  fail: (err: Error) => void;
+}
+
+interface WsRequestOptions<T> {
+  env: NodeJS.ProcessEnv;
+  frame: { action: string; trigger_ws_message_id: string };
+  timeoutMs: number;
+  timeoutLabel: string;
+  onMessage: (data: Record<string, unknown>, ctx: WsRequestContext<T>) => void;
+  onAfterSendClose?: (triggerId: string) => T;
+  onAfterSendTimeout?: (triggerId: string) => T;
+}
+
+async function sendWsFrame<T>(opts: WsRequestOptions<T>): Promise<T> {
+  const ep = requireEndpoint(opts.env);
+  if (typeof WebSocket === "undefined") {
+    throw new ToolError("WebSocket is not available in this Node runtime");
+  }
+  const url = `${websocketBase(ep.base)}/ws?token=${encodeURIComponent(ep.token)}`;
+  const trigger = opts.frame.trigger_ws_message_id;
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let opened = false;
+    let sent = false;
+    const ws = new WebSocket(url);
+
+    const closeWs = () => {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const finish = (result: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      closeWs();
+      resolve(result);
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      closeWs();
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      if (sent && opts.onAfterSendTimeout) {
+        finish(opts.onAfterSendTimeout(trigger));
+        return;
+      }
+      fail(new ToolError(`websocket ${opts.timeoutLabel} timed out after ${opts.timeoutMs}ms`));
+    }, opts.timeoutMs);
+
+    ws.addEventListener("open", () => {
+      opened = true;
+      try {
+        ws.send(JSON.stringify(opts.frame));
+        sent = true;
+      } catch (err) {
+        fail(new ToolError(`websocket send failed: ${(err as Error).message}`));
+      }
+    });
+
+    ws.addEventListener("message", (event) => {
+      let data: unknown;
+      try {
+        data = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (!isRecord(data)) return;
+      const action = typeof data.action === "string" ? data.action : "";
+      const msgTrigger =
+        typeof data.trigger_ws_message_id === "string" ? data.trigger_ws_message_id : "";
+      opts.onMessage(data, { action, trigger: msgTrigger, ep, finish, fail });
+    });
+
+    ws.addEventListener("error", () => {
+      fail(
+        new ToolError(
+          opened ? "websocket error after open" : `websocket connect failed (${url.split("?")[0]})`,
+        ),
+      );
+    });
+
+    ws.addEventListener("close", () => {
+      if (settled) return;
+      if (sent && opts.onAfterSendClose) {
+        finish(opts.onAfterSendClose(trigger));
+        return;
+      }
+      fail(
+        new ToolError(
+          sent
+            ? `websocket closed before Inhouse confirmed ${opts.timeoutLabel}`
+            : "websocket closed before open",
+        ),
+      );
+    });
+  });
+}
+
+export interface CreateThreadResult {
+  threadId: string;
+  title: string | null;
+  gptContextId: string | null;
+  triggerId: string;
+  ackAction: string;
+}
+
+/**
+ * Create a new Inhouse thread over the SPA websocket (`chat/create-thread`),
+ * await `chat/thread-created`, and optionally update its title via REST.
+ */
+export async function createThread(
+  title?: string,
+  gptContextId?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<CreateThreadResult> {
+  const contextId =
+    gptContextId !== undefined ? requireSafeId(gptContextId, "gptContextId") : undefined;
+  const cleanTitle = title?.trim() || undefined;
+  const frame = buildCreateThreadFrame(contextId);
+
+  const created = await sendWsFrame<{ threadId: string; ackAction: string }>({
+    env,
+    frame,
+    timeoutMs: CREATE_THREAD_TIMEOUT_MS,
+    timeoutLabel: "thread creation",
+    onMessage: (data, { action, trigger, ep, finish, fail }) => {
+      const matchesTrigger = !trigger || trigger === frame.trigger_ws_message_id;
+      if (action === "chat/thread-created" && matchesTrigger) {
+        const payload = isRecord(data.payload) ? data.payload : null;
+        const rawId =
+          payload && typeof payload.thread_id === "string" ? payload.thread_id.trim() : "";
+        if (!rawId) {
+          fail(new ToolError("Inhouse thread-created response missing thread_id"));
+          return;
+        }
+        try {
+          finish({ threadId: requireSafeId(rawId, "threadId"), ackAction: action });
+        } catch (err) {
+          fail(err as Error);
+        }
+        return;
+      }
+
+      if (
+        (action === "chat/thread-not-created" && matchesTrigger) ||
+        trigger === frame.trigger_ws_message_id ||
+        action === "chat/create-thread"
+      ) {
+        const detail = createThreadErrorDetail(data);
+        if (detail) {
+          const suffix = authErrorSuffix(detail, ep.source);
+          const prefix =
+            action === "chat/thread-not-created"
+              ? `Inhouse could not create thread (${action})`
+              : "Inhouse rejected thread creation";
+          const msg = detail === action ? prefix : `${prefix}: ${detail}`;
+          fail(new ToolError(`${msg}${suffix}`));
+        }
+      }
+    },
+  });
+
+  if (cleanTitle) {
+    await api(
+      "POST",
+      `/api/thread/${encodeURIComponent(created.threadId)}/update-title`,
+      { title: cleanTitle },
+      env,
+    );
+  }
+
+  return {
+    threadId: created.threadId,
+    title: cleanTitle ?? null,
+    gptContextId: contextId ?? null,
+    triggerId: frame.trigger_ws_message_id,
+    ackAction: created.ackAction,
+  };
 }
 
 export interface ThreadReplyResult {
@@ -338,99 +1145,43 @@ export async function replyToThread(
   storageIds?: string[],
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ThreadReplyResult> {
+  const id = requireSafeId(threadId, "threadId");
   const text = message.trim();
   if (!text) throw new ToolError("message is empty");
   if (text.length > REPLY_MAX_CHARS) {
     throw new ToolError(`message longer than ${REPLY_MAX_CHARS} characters`);
   }
-  const ids = (storageIds ?? [])
-    .map((id) => id.trim())
-    .filter(Boolean)
-    .slice(0, STORAGE_ID_MAX);
-  if ((storageIds?.length ?? 0) > STORAGE_ID_MAX) {
+  const rawIds = storageIds ?? [];
+  if (rawIds.length > STORAGE_ID_MAX) {
     throw new ToolError(`at most ${STORAGE_ID_MAX} reference_doc_storage_ids`);
   }
+  const ids = rawIds
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => requireSafeId(s, "storageId"));
 
-  const ep = endpoint(env);
-  if (!ep) {
-    throw new ToolError(
-      "Set INHOUSE_ACCESS_TOKEN to a Bearer access token from a signed-in Inhouse session. Do not paste the token into chat.",
-    );
-  }
-  if (typeof WebSocket === "undefined") {
-    throw new ToolError("WebSocket is not available in this Node runtime");
-  }
-
-  const frame = buildAddMessageFrame(threadId, text, ids.length ? ids : undefined);
-  const url = `${websocketBase(ep.base)}/ws?token=${encodeURIComponent(ep.token)}`;
+  const frame = buildAddMessageFrame(id, text, ids.length ? ids : undefined);
   const needle = text.length > 80 ? text.slice(0, 80) : text;
 
-  const wsResult = await new Promise<ThreadReplyResult>((resolve, reject) => {
-    let settled = false;
-    let opened = false;
-    let sent = false;
-    const ws = new WebSocket(url);
-    const timer = setTimeout(() => {
-      if (sent) {
-        finish({
-          threadId,
-          triggerId: frame.trigger_ws_message_id,
-          acknowledged: false,
-          ackAction: null,
-        });
-        return;
-      }
-      fail(new ToolError(`websocket reply timed out after ${REPLY_TIMEOUT_MS}ms`));
-    }, REPLY_TIMEOUT_MS);
+  const fallbackResult = (triggerIdValue: string): ThreadReplyResult => ({
+    threadId: id,
+    triggerId: triggerIdValue,
+    acknowledged: false,
+    ackAction: null,
+  });
 
-    const finish = (result: ThreadReplyResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        /* ignore */
-      }
-      resolve(result);
-    };
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        ws.close();
-      } catch {
-        /* ignore */
-      }
-      reject(err);
-    };
-
-    ws.addEventListener("open", () => {
-      opened = true;
-      try {
-        ws.send(JSON.stringify(frame));
-        sent = true;
-      } catch (err) {
-        fail(new ToolError(`websocket send failed: ${(err as Error).message}`));
-      }
-    });
-
-    ws.addEventListener("message", (event) => {
-      let data: unknown;
-      try {
-        data = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-      if (!isRecord(data)) return;
-      const action = typeof data.action === "string" ? data.action : "";
-      const trigger =
-        typeof data.trigger_ws_message_id === "string" ? data.trigger_ws_message_id : "";
+  const wsResult = await sendWsFrame<ThreadReplyResult>({
+    env,
+    frame,
+    timeoutMs: REPLY_TIMEOUT_MS,
+    timeoutLabel: "reply",
+    onAfterSendClose: fallbackResult,
+    onAfterSendTimeout: fallbackResult,
+    onMessage: (data, { action, trigger, ep, finish, fail }) => {
       const err = frameError(data);
       if (err && (trigger === frame.trigger_ws_message_id || action === "chat/add-message")) {
-        fail(new ToolError(`Inhouse rejected the reply: ${err}`));
+        const suffix = authErrorSuffix(err, ep.source);
+        fail(new ToolError(`Inhouse rejected the reply: ${err}${suffix}`));
         return;
       }
       const acked =
@@ -441,48 +1192,26 @@ export async function replyToThread(
           action.endsWith("/message-added"));
       if (acked) {
         finish({
-          threadId,
+          threadId: id,
           triggerId: frame.trigger_ws_message_id,
           acknowledged: true,
           ackAction: action,
         });
       }
-    });
-
-    ws.addEventListener("error", () => {
-      fail(
-        new ToolError(
-          opened ? "websocket error after open" : `websocket connect failed (${url.split("?")[0]})`,
-        ),
-      );
-    });
-
-    ws.addEventListener("close", () => {
-      if (settled) return;
-      if (sent) {
-        finish({
-          threadId,
-          triggerId: frame.trigger_ws_message_id,
-          acknowledged: false,
-          ackAction: null,
-        });
-        return;
-      }
-      fail(new ToolError("websocket closed before open"));
-    });
+    },
   });
 
   if (wsResult.acknowledged) return wsResult;
 
   for (let i = 0; i < 8; i++) {
-    if (await messageAppearsInThread(threadId, needle, env)) {
+    if (await messageAppearsInThread(id, needle, env)) {
       return {
         ...wsResult,
         acknowledged: true,
         ackAction: wsResult.ackAction ?? "list-messages",
       };
     }
-    await new Promise((r) => setTimeout(r, 750));
+    await sleep(750);
   }
 
   throw new ToolError(

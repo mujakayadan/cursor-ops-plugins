@@ -14,17 +14,17 @@ import {
   setLabel,
 } from "./index.ts";
 import { absPath, checkPath } from "./lib/core/paths.ts";
-import { bool, int, list, obj, oneOf, str, tool } from "./lib/core/schema-helpers.ts";
+import { bool, int, list, obj, oneOf, str, ToolError, tool } from "./lib/core/schema-helpers.ts";
 import type { Provider } from "./lib/core/types.ts";
 
 const LABELS = ["root", "project", "skip", "noise", "clear"] as const;
 const FILTER_LABELS = ["root", "project", "skip"] as const;
 const KINDS = ["dir", "file"] as const;
 
-function withDb<T>(fn: (db: ReturnType<typeof openDb>) => T): T {
+async function withDb<T>(fn: (db: ReturnType<typeof openDb>) => Promise<T> | T): Promise<T> {
   const db = openDb();
   try {
-    return fn(db);
+    return await fn(db);
   } finally {
     db.close();
   }
@@ -154,7 +154,7 @@ const tools = [
     title: "Enrich folder metadata",
     tier: "read",
     description:
-      "Lazily extract safe metadata from README, package.json, and pyproject.toml for a specific folder or a batch of unenriched project/root folders. Never reads secret files (.env*, *.jks, *.pem, *.key, *password*).",
+      "Lazily extract safe metadata from README, package.json, and pyproject.toml for a specific folder or a batch of unenriched project/root folders, or attach manual summary/tags or semantic enrichment (via packages/core/enrich). Never reads secret files (.env*, *.jks, *.pem, *.key, *password*).",
     input: obj({
       path: absPath("Absolute path to a specific directory to enrich."),
       limit: int("Maximum unenriched project/root directories to enrich when path is omitted.", {
@@ -163,16 +163,37 @@ const tools = [
         default: 20,
       }),
       force: bool("Re-read metadata even if already enriched."),
+      summary: str(
+        "Optional manual summary annotation for path (for personal/course folders without README/package.json).",
+        { maxLength: 500 },
+      ),
+      tags: list(str("Tag keyword.", { maxLength: 60 }), "Optional manual tags for path.", {
+        maxItems: 20,
+      }),
+      semantic: bool(
+        "Run semantic enrichment over safe metadata, filenames, and excerpts (respecting secret redaction).",
+      ),
     }),
-    run: (a, { provider }) => {
+    run: async (a, { provider }) => {
+      if ((a.summary !== undefined || a.tags !== undefined) && !a.path) {
+        throw new ToolError("summary and tags require path to be specified");
+      }
       if (a.path) {
         const safe = checkPath(a.path, provider.scope.allowedRoots, "fs");
-        return withDb((db) => enrichDirectory(db, safe, { force: a.force === true }));
+        return withDb((db) =>
+          enrichDirectory(db, safe, {
+            force: a.force === true,
+            ...(a.summary !== undefined ? { summary: a.summary } : {}),
+            ...(a.tags !== undefined ? { tags: a.tags } : {}),
+            ...(a.semantic !== undefined ? { semantic: a.semantic } : {}),
+          }),
+        );
       }
-      return withDb((db) => ({
-        enriched: enrichPending(db, {
+      return withDb(async (db) => ({
+        enriched: await enrichPending(db, {
           ...(a.limit !== undefined ? { limit: a.limit } : {}),
           ...(a.force !== undefined ? { force: a.force } : {}),
+          ...(a.semantic !== undefined ? { semantic: a.semantic } : {}),
         }),
       }));
     },
