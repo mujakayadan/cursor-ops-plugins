@@ -113,9 +113,10 @@ const DEFAULT_SKIP_NAMES = new Set([
 ]);
 
 const DEFAULT_SKIP_PATH_PATTERNS = [
-  /^[a-z]:\\temp(?:\\|$)/i,
+  /^[a-z]:\\temp$/i,
   /^[a-z]:\\windows(?:\\|$)/i,
-  /^\/(?:tmp|proc|sys|dev)(?:\/|$)/,
+  /^\/tmp$/,
+  /^\/(?:proc|sys|dev)(?:\/|$)/,
 ];
 
 const PROJECT_MARKERS = new Set([
@@ -426,7 +427,7 @@ export function scanTree(
         let effectiveLabel: FolderLabel | null = existing?.label ?? null;
         let effectiveSource: LabelSource | null = existing?.label_source ?? null;
 
-        if (existing?.label_source !== "user") {
+        if (depth > 0 && existing?.label_source !== "user") {
           if (isDefaultSkip(dirPath, dirName)) {
             effectiveLabel = "skip";
             effectiveSource = "auto";

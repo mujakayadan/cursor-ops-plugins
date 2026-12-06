@@ -58,7 +58,11 @@ describe("ops-fs secret safety and skip rules", () => {
     assert.equal(isDefaultSkip("C:\\repo\\.venv", ".venv"), true);
     assert.equal(isDefaultSkip("C:\\$RECYCLE.BIN", "$RECYCLE.BIN"), true);
     assert.equal(isDefaultSkip("C:\\Windows\\System32", "System32"), true);
-    assert.equal(isDefaultSkip("X:\\Temp\\work", "work"), true);
+    assert.equal(isDefaultSkip("X:\\Temp", "Temp"), true);
+    assert.equal(isDefaultSkip("X:\\Temp\\work", "work"), false);
+    assert.equal(isDefaultSkip("/tmp", "tmp"), true);
+    assert.equal(isDefaultSkip("/tmp/ops-fs-test/workspace", "workspace"), false);
+    assert.equal(isDefaultSkip("/proc/1", "1"), true);
     assert.equal(isDefaultSkip("C:\\Projects\\my-app", "my-app"), false);
   });
 });
@@ -168,6 +172,23 @@ describe("ops-fs scanning, labeling, and pruning", () => {
       // Clearing reverts to auto
       const cleared = setLabel(db, sub, "clear");
       assert.equal(cleared.label, null);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("scans explicit roots under tmpdir without skipping them unless labeled skip", () => {
+    const proj = join(workspaceDir, "tmp-proj");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(join(proj, "package.json"), '{"name":"tmp-proj"}');
+
+    const db = openDb(dbPath);
+    try {
+      const stats = scanTree(db, { roots: [workspaceDir] });
+      assert.equal(stats.skippedDirs, 0);
+      const projects = searchNodes(db, { label: "project" });
+      assert.equal(projects.length, 1);
+      assert.equal(projects[0]?.name, "tmp-proj");
     } finally {
       db.close();
     }
