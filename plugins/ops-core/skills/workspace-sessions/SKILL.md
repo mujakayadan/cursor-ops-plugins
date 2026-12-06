@@ -1,26 +1,30 @@
 ---
 name: workspace-sessions
-description: Set up Cursor as a chatbot in the editor, with one folder and its chats per topic, kept on this machine. Use when the user wants a workspace, a session per topic, separate chats per subject, or a setup guide other people can follow.
+description: Organize local workspace folders and agent sessions across supported coding harnesses, with one folder and its chat history per topic kept on this machine. Use when the user wants a workspace, a session per topic, separate chats per subject, or guidance on local vs. remote sessions.
 ---
 
 # Workspace sessions
 
-Use the editor. A topic is a folder. Open that folder with File → Open Folder. The chats in that window are the session, and they run on this machine. Close the window when you stop. Open the same folder again to continue those chats.
+A topic is one local folder. Open that folder directly in your editor or start your CLI harness inside it. Chats in that workspace stay tied to that folder on this machine; reopen the same folder to continue those chats.
 
-A directory that holds the topic folders is a shelf. Opening the shelf, or a `.code-workspace` that lists every topic, is one workspace and one history for all of them.
+A parent directory holding several topic folders is a shelf. Opening the shelf (or a multi-root `.code-workspace`) mixes unrelated topics into one workspace and one shared history.
 
-Leave the folder at that path. Moving or renaming it starts a new workspace, and the existing chats stay on the old path.
+Leave each topic folder at its path. Moving or renaming it starts a new workspace key, leaving existing chat history on the old path.
 
-Add a folder only for a topic the user named.
+Create a topic folder only when the user names a new topic.
 
-The Agents Window is a different surface. A cloud agent there edits a remote checkout, not the files on this machine, and Move to → Local appears only when a local agent for that same repo is already open. The suite loads through the editor's `workspaceOpen` hook, and guardrail and review hooks run in the editor. An Agents Window chat does not get that loader or those hooks the same way. For a topic chat that stays on this machine with the suite, stay in the editor.
+## Local vs. remote sessions
+
+Local sessions (IDE workspaces and local terminal/CLI harnesses such as Cursor, Antigravity, Claude Code, Gemini CLI, Codex, OpenCode, and Copilot) run on this machine against your compiled `tickit` bundle, local `~/.ops/` configuration, local `litemcp serve` read hub (`127.0.0.1:47821`), and host CLI credentials.
+
+Cloud or remote agent windows run in a separate remote checkout without local `~/.ops/` state, host credentials, or local `litemcp` hook/MCP bindings (or without the same lifecycle hooks). Keep topic work that depends on this suite in a local session on this machine.
 
 ## With this suite
 
-The loader runs when an editor workspace opens, so the enabled plugins are in each topic folder. Nothing is copied per topic.
+`litemcp compile` installs the compiled `tickit` bundle once at the harness's user/plugin directory (or project directory when scoped locally), so every local topic folder shares the suite without copying plugins per topic.
 
-`memory_remember` writes the machine knowledge graph, which every workspace can read (session start injects the user-scope digest; harvest follow-ups propose lasting facts after a turn). A fact that belongs to one topic stays in that agent's transcript, or in a file in that folder.
+`memory_remember` writes the machine knowledge graph (`~/.ops/memory/graph.json`), which every local workspace can read (`sessionStart` injects the user-scope digest; `stop` prompts optional fact harvesting). Facts belonging only to one topic belong in that session's transcript or a file inside that topic folder.
 
-Two agents in one checkout use `ops worktree add` so they do not share a working tree. A topic folder has no worktree of its own.
+Two agents working in the same repository use `ops worktree add <user>/<type>/<name>` (or `git worktree add` outside the suite repo) so they never share a working tree. A topic folder has no worktree of its own.
 
-Keep machine paths out of a public repository. The folders stay on the user's machine.
+Keep machine paths out of a public repository. Topic folders stay on the user's machine.

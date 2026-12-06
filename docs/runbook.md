@@ -24,8 +24,8 @@ litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --
 litemcp compile ~/code/tickit --to cursor --out ~/.cursor/plugins/local --bridge-self --multiplex
 
 # Claude Code / Gemini CLI / Codex / OpenCode / Copilot
-litemcp compile ~/code/tickit --to claude-code --out ~/.claude/plugins/tickit --multiplex
-litemcp compile ~/code/tickit --to gemini-cli --out ~/.gemini/extensions/tickit
+litemcp compile ~/code/tickit --to claude-code --out ~/.claude/plugins/tickit --bridge-self
+litemcp compile ~/code/tickit --to gemini-cli --out ~/.gemini/extensions/tickit --bridge-self
 litemcp compile ~/code/tickit --to codex --out ~/.codex/tickit
 litemcp compile ~/code/tickit --to opencode --out ~/.config/opencode/tickit
 litemcp compile ~/code/tickit --to copilot --out ~/.github/tickit
@@ -43,7 +43,7 @@ litemcp doctor --dir ~/.gemini/config/plugins --probe-url http://127.0.0.1:47821
 ## Configuration and secrets
 
 - `~/.ops/config.json`: Stores provider scopes (`owners`, `allowedTeams`, `allowedRegions`, `allowedAccounts`, `allowedRecipientDomains`), active/disabled plugin lists, user profile, and shell guardrail overrides (tamper rules cannot be overridden). Never contains raw API tokens.
-- `~/.ops/serve.token`: Owner-only (`0600`) loopback Bearer secret securing `127.0.0.1:47821`. Rotate by stopping `litemcp serve` (`POST /shutdown`), deleting `~/.ops/serve.token`, restarting `litemcp serve --config ~/code/tickit --token-file ~/.ops/serve.token`, and setting `OPS_MCP_TOKEN` if exported explicitly.
+- `~/.ops/serve.token`: Owner-only (`0600`) loopback Bearer secret securing `127.0.0.1:47821`. Rotate by stopping `litemcp serve` (`POST /shutdown`), deleting `~/.ops/serve.token`, restarting `litemcp serve --config ~/code/tickit --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token`, and setting `OPS_MCP_TOKEN` if exported explicitly.
 - Provider identities (`gh auth login`, `vercel login`, `aws sso login`, `doctl auth init`, `m365`, `gog`) live solely in each provider CLI's native credential store on the host—never in `mcp.json`, prompts, git, or audit logs.
 
 ## Monitoring and alerts
@@ -52,7 +52,7 @@ litemcp doctor --dir ~/.gemini/config/plugins --probe-url http://127.0.0.1:47821
 | --- | --- | --- | --- |
 | `CiSuiteVerifyFailed` | High | `pnpm run check`, `pnpm test`, `pnpm run evals`, or `templates` failed on Ubuntu/Windows | Read failing workflow logs (`github_run_failed_logs`), reproduce locally with `pnpm run ci`, push fix to feature PR |
 | `CanonicalSchemaDrift` | High | Plugin `.litemcp/plugin.json`, `.litemcp/suite.json`, or shared core/standards files out of sync | Run `pnpm run sync && node scripts/validate.ts && litemcp inspect .` and commit regenerated files |
-| `ReadHubUnavailable` | Medium | `GET http://127.0.0.1:47821/health` refused or missing routes | Run `litemcp doctor --probe-url http://127.0.0.1:47821/health`; start or restart `litemcp serve --config ~/code/tickit --token-file ~/.ops/serve.token` |
+| `ReadHubUnavailable` | Medium | `GET http://127.0.0.1:47821/health` refused or missing routes | Run `litemcp doctor --probe-url http://127.0.0.1:47821/health`; start or restart `litemcp serve --config ~/code/tickit --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token` |
 | `GuardrailFailClosedTrip` | Medium | Hook crash/timeout triggered fail-closed `deny` in `litemcp dispatch` | Inspect stderr logs in `~/.ops/audit/` or `litemcp doctor --dir <bundle-dir>`, fix target script, recompile harness |
 | `ProviderAuthExpired` | Low | External provider tool fails with 401/expired session | Run the matching `*_whoami` read tool or sign-in command from provider `onboarding.signIn` in host terminal |
 
