@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,24 +12,22 @@ import {
 } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
 import {
-  gitHead,
-  loaderCommand,
   SERVE_ORIGIN,
   SERVE_TOKEN_ENV,
   serveHealth,
   serveTokenPath,
   suitePlugins,
-  userHooksPath,
 } from "../packages/core/suite.ts";
 import type { Config, Provider, ServerTier } from "../packages/core/types.ts";
-import { PLUGINS_DIR, providerPlugins, REPO_ROOT } from "./lib.ts";
+import { PLUGINS_DIR, providerPlugins } from "./lib.ts";
 import { ensureServer } from "./serve-client.ts";
 
-const USAGE = `Usage: ops doctor [--json]
+const USAGE = `Usage: ops doctor [--dir <compiled-dir>] [--json]
 
-Checks the runtime, the suite install, the read server, the config, and per provider its CLIs,
-toolchain and sign-in for each credential tier. Every check that isn't OK comes with a fix.
-  --json  machine-readable output: { ok, rows: [{ area, check, status, detail, fix? }] }`;
+Checks the runtime, litemcp, the read hub, the config, optional compiled bundles, and per
+provider its CLIs, toolchain and sign-in for each credential tier. Every failure has a fix.
+  --dir <path>  also run \`litemcp doctor --dir <path>\` on a compiled bundle directory
+  --json        machine-readable output: { ok, rows: [{ area, check, status, detail, fix? }] }`;
 
 type Status = "OK" | "WARN" | "FAIL";
 interface Row {
@@ -44,10 +43,25 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log(USAGE);
   process.exit(0);
 }
-const unknown = args.filter((a) => a !== "--json");
-if (unknown.length) {
-  console.error(`Unknown option ${unknown.join(", ")}\n\n${USAGE}`);
-  process.exit(64);
+
+let bundleDir: string | undefined;
+let jsonFlag = false;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i] ?? "";
+  if (arg === "--json") {
+    jsonFlag = true;
+  } else if (arg === "--dir") {
+    const val = args[i + 1];
+    if (!val) {
+      console.error(`--dir requires a path\n\n${USAGE}`);
+      process.exit(64);
+    }
+    bundleDir = val;
+    i += 1;
+  } else {
+    console.error(`Unknown option ${arg}\n\n${USAGE}`);
+    process.exit(64);
+  }
 }
 
 const TIERS: ServerTier[] = ["read", "write"];
@@ -58,8 +72,8 @@ function toRow(area: string, check: string, ok: boolean | null, detail = "", fix
   const status: Status = ok === null ? "WARN" : ok ? "OK" : "FAIL";
   return { area, check, status, detail, ...(status !== "OK" && fix ? { fix } : {}) };
 }
-function row(...args: Parameters<typeof toRow>): void {
-  rows.push(toRow(...args));
+function row(...rowArgs: Parameters<typeof toRow>): void {
+  rows.push(toRow(...rowArgs));
 }
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const firstLine = (err: unknown) => (message(err).split("\n")[0] ?? "").slice(0, 120);
@@ -80,18 +94,18 @@ row(
   "use a Node 24+ build without --no-experimental-strip-types",
 );
 
+let litemcpBin: ReturnType<typeof resolveBinary> | undefined;
 try {
-  const loader = loaderCommand();
-  const current = loader?.includes(join(REPO_ROOT, "scripts").replaceAll("\\", "/")) ?? false;
+  litemcpBin = resolveBinary("litemcp");
+  row("install", "litemcp on PATH", true, litemcpBin.prefixArgs[0] ?? litemcpBin.command);
+} catch (err) {
   row(
     "install",
-    "workspaceOpen loader",
-    loader ? current || null : false,
-    loader ? (current ? loader : `points at another checkout: ${loader}`) : "not registered",
-    "node scripts/ops.ts install in this checkout, then Developer: Reload Window",
+    "litemcp on PATH",
+    false,
+    firstLine(err),
+    "install `litemcp` globally so `litemcp serve`, `litemcp compile`, and `litemcp doctor` are on PATH",
   );
-} catch (err) {
-  row("install", userHooksPath(), false, message(err), `fix the JSON in ${userHooksPath()}`);
 }
 
 const fileToken = existsSync(serveTokenPath())
@@ -105,21 +119,56 @@ row(
   !fileToken ? "no token file" : tokenMatches ? "matches the token file" : "missing or different",
   !fileToken
     ? "ops install"
-    : "quit and reopen Cursor so it inherits the variable (terminals: open a new one)",
+    : "restart your terminal or IDE so it inherits the variable (or use `--token-file ~/.ops/serve.token`)",
 );
-// Refresh when HEAD moved so a stale server is not reported as a manual fix.
+
 await ensureServer();
 const health = await serveHealth();
-const head = gitHead(REPO_ROOT).head;
 row(
   "install",
-  `read server ${SERVE_ORIGIN}`,
-  health ? health.head === head || null : null,
-  health ? `pid ${health.pid}${health.head === head ? "" : ", older commit"}` : "down",
-  health
-    ? "ops serve --restart"
-    : "ops serve --background (ops status, ops doctor and opening a workspace also start it)",
+  `read hub ${SERVE_ORIGIN}`,
+  health ? true : null,
+  health ? `pid ${health.pid} (${health.servers.length} servers)` : "down",
+  "ops serve --background (or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`)",
 );
+
+if (litemcpBin && bundleDir) {
+  const doctorArgs = [
+    ...litemcpBin.prefixArgs,
+    "doctor",
+    "--dir",
+    bundleDir,
+    "--probe-url",
+    `${SERVE_ORIGIN}/health`,
+    "--json",
+  ];
+  const res = spawnSync(litemcpBin.command, doctorArgs, {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  try {
+    const report = JSON.parse(res.stdout) as {
+      checks?: {
+        id: string;
+        status: "pass" | "warn" | "fail";
+        message: string;
+        remediation?: string;
+      }[];
+    };
+    for (const check of report.checks ?? []) {
+      const ok = check.status === "pass" ? true : check.status === "warn" ? null : false;
+      row("litemcp", check.id, ok, check.message, check.remediation);
+    }
+  } catch (err) {
+    row(
+      "litemcp",
+      `litemcp doctor --dir ${bundleDir}`,
+      false,
+      firstLine(err),
+      `run \`litemcp doctor --dir ${bundleDir}\` directly`,
+    );
+  }
+}
 
 let cfg: Config | undefined;
 try {
@@ -204,7 +253,7 @@ async function checkProvider(plugin: string): Promise<Row[]> {
         unknown
       >;
       const ready = res.ready ?? Object.values(res.engines ?? {}).some(Boolean);
-      const detail = String(res.distribution ?? res.mmdc ?? "").slice(0, 120);
+      const detail = String(res.distribution ?? res.mmdc ?? res.note ?? "").slice(0, 120);
       out.push(toRow(id, "toolchain", ready === true || null, detail, fix));
     } catch (err) {
       out.push(toRow(id, "toolchain", false, firstLine(err), fix));
@@ -250,7 +299,7 @@ async function checkProvider(plugin: string): Promise<Row[]> {
 rows.push(...(await Promise.all(providerPlugins().map(checkProvider))).flat());
 
 const ok = !rows.some((r) => r.status === "FAIL");
-if (args.includes("--json")) {
+if (jsonFlag) {
   console.log(JSON.stringify({ ok, rows }, null, 2));
 } else {
   console.table(rows.map(({ fix: _fix, ...r }) => r));

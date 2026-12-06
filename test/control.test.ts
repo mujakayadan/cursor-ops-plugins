@@ -6,20 +6,31 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "vitest";
 import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
-import { LOADER_SCRIPT, loaderCommand, SUITE_LOADED_ENV } from "../packages/core/suite.ts";
+import { ALWAYS_ON, suitePlugins } from "../packages/core/suite.ts";
 import control from "../plugins/ops-control/provider.ts";
-import { PLUGINS_DIR, REPO_ROOT } from "../scripts/lib.ts";
-import { loaderPaths } from "../scripts/workspace-plugins.ts";
+import { compileArgsFor, defaultHarnessOutDir } from "../scripts/install.ts";
+import { REPO_ROOT } from "../scripts/lib.ts";
 
 const ENV = [
   "OPS_HOME",
   "OPS_CONFIG",
   "OPS_AUDIT_DIR",
   "OPS_REVIEW_DIR",
-  "CURSOR_HOME",
+  "OPS_PLUGINS_DIR",
   "OPS_MCP_TOKEN",
+  "LITEMCP_HARNESS",
 ] as const;
 let dir: string;
+let pluginsDir: string;
+
+function writeCanonicalPlugin(name: string, version: string, hasProvider = false): void {
+  const root = join(pluginsDir, name);
+  mkdirSync(join(root, ".litemcp"), { recursive: true });
+  writeFileSync(join(root, ".litemcp", "plugin.json"), JSON.stringify({ name, version }));
+  if (hasProvider) {
+    writeFileSync(join(root, "provider.ts"), "export default {};\n");
+  }
+}
 
 function call(name: string, args: Record<string, unknown> = {}): Record<string, unknown> {
   const t = control.tools.find((x) => x.name === name);
@@ -37,12 +48,19 @@ const node = (script: string, ...args: string[]) =>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ops-control-"));
+  pluginsDir = join(dir, "plugins");
+  mkdirSync(pluginsDir, { recursive: true });
+  writeCanonicalPlugin("ops-core", "1.0.0");
+  writeCanonicalPlugin("ops-control", "1.0.0", true);
+  writeCanonicalPlugin("ops-github", "1.0.0", true);
+  writeCanonicalPlugin("ops-latex", "1.0.0", true);
+
   process.env.OPS_HOME = dir;
   process.env.OPS_CONFIG = join(dir, "config.json");
   process.env.OPS_AUDIT_DIR = join(dir, "audit");
   process.env.OPS_REVIEW_DIR = join(dir, "review");
-  process.env.CURSOR_HOME = join(dir, "cursor");
-  // A token no running server accepts, so uninstall can't stop a real read server.
+  process.env.OPS_PLUGINS_DIR = pluginsDir;
+  // A token no running server accepts, so uninstall can't stop a real read hub.
   process.env.OPS_MCP_TOKEN = "test-token";
   writeFileSync(
     join(dir, "config.json"),
@@ -66,64 +84,87 @@ describe("config errors", () => {
   });
 });
 
-describe("suite loader", () => {
-  it("ops install registers one loader entry and keeps other workspaceOpen hooks", () => {
-    mkdirSync(join(dir, "cursor"), { recursive: true });
-    writeFileSync(
-      join(dir, "cursor", "hooks.json"),
-      JSON.stringify({ version: 1, hooks: { workspaceOpen: [{ command: "node other.js" }] } }),
-    );
+describe("suite install and canonical discovery", () => {
+  it("ops install sets up ~/.ops/ bin and token without Cursor hooks and uninstall removes them", () => {
     node("install.ts", "--no-user-env");
     node("install.ts", "--no-user-env");
     assert.ok(existsSync(join(dir, "serve.token")));
-    const hooks = JSON.parse(readFileSync(join(dir, "cursor", "hooks.json"), "utf8"));
-    assert.equal(hooks.hooks.workspaceOpen.length, 2);
-    assert.ok(loaderCommand()?.includes(LOADER_SCRIPT));
     assert.ok(existsSync(join(dir, "bin", "ops.cmd")));
+    assert.ok(existsSync(join(dir, "bin", "ops")));
+    assert.ok(!existsSync(join(dir, "cursor", "hooks.json")));
+
     node("install.ts", "--uninstall", "--no-user-env");
     assert.ok(!existsSync(join(dir, "bin", "ops.cmd")));
+    assert.ok(!existsSync(join(dir, "bin", "ops")));
     assert.ok(!existsSync(join(dir, "serve.token")));
-    assert.equal(loaderCommand(), undefined);
-    assert.equal(
-      JSON.parse(readFileSync(join(dir, "cursor", "hooks.json"), "utf8")).hooks.workspaceOpen
-        .length,
-      1,
+  });
+
+  it("builds litemcp compile flags per harness target", () => {
+    const tokenFile = join(dir, "serve.token");
+    assert.deepEqual(compileArgsFor("antigravity", "/suite", "/out/ag", tokenFile), [
+      "compile",
+      "/suite",
+      "--to",
+      "antigravity",
+      "--out",
+      "/out/ag",
+      "--bridge-self",
+      "--multiplex",
+      "--stdio-env-proxy",
+      "--token-file",
+      tokenFile,
+    ]);
+    assert.deepEqual(compileArgsFor("cursor", "/suite", "/out/cur", tokenFile), [
+      "compile",
+      "/suite",
+      "--to",
+      "cursor",
+      "--out",
+      "/out/cur",
+      "--bridge-self",
+      "--multiplex",
+    ]);
+    assert.deepEqual(compileArgsFor("claude-code", "/suite", "/out/cc", tokenFile), [
+      "compile",
+      "/suite",
+      "--to",
+      "claude-code",
+      "--out",
+      "/out/cc",
+      "--multiplex",
+    ]);
+    assert.ok(defaultHarnessOutDir("codex", "/home/u").endsWith(join(".codex", "tickit")));
+  });
+
+  it("suitePlugins reads .litemcp/plugin.json and keeps always-on plugins enabled", () => {
+    mkdirSync(join(pluginsDir, "not-a-plugin"), { recursive: true });
+    const plugins = suitePlugins(pluginsDir, ["ops-latex", ...ALWAYS_ON]);
+    assert.deepEqual(
+      plugins.map((p) => ({ name: p.name, enabled: p.enabled, provider: p.provider })),
+      [
+        { name: "ops-control", enabled: true, provider: true },
+        { name: "ops-core", enabled: true, provider: false },
+        { name: "ops-github", enabled: true, provider: true },
+        { name: "ops-latex", enabled: false, provider: true },
+      ],
     );
-  });
-
-  it("returns every enabled plugin path, never dropping ops-core", () => {
-    writeFileSync(
-      join(dir, "config.json"),
-      JSON.stringify({ suite: { disabledPlugins: ["ops-latex", "ops-core"] } }),
-    );
-    const pluginPaths = loaderPaths();
-    assert.ok(pluginPaths.includes(join(PLUGINS_DIR, "ops-core")));
-    assert.ok(pluginPaths.includes(join(PLUGINS_DIR, "ops-control")));
-    assert.ok(!pluginPaths.includes(join(PLUGINS_DIR, "ops-latex")));
-  });
-
-  it("loads everything when the config is broken", () => {
-    writeFileSync(join(dir, "config.json"), "{ not json");
-    assert.ok(loaderPaths().includes(join(PLUGINS_DIR, "ops-latex")));
-  });
-
-  it("loads nothing when ops agent already passed the plugins", () => {
-    process.env[SUITE_LOADED_ENV] = "1";
-    try {
-      assert.deepEqual(loaderPaths(), []);
-    } finally {
-      delete process.env[SUITE_LOADED_ENV];
-    }
   });
 });
 
 describe("ops-control tools", () => {
-  it("status lists every plugin and the loader state", async () => {
+  it("status lists every plugin, host harness awareness, and read hub state", async () => {
+    process.env.LITEMCP_HARNESS = "antigravity";
     const status = (await call("control_status")) as {
-      loader: { registered: boolean };
+      harness: { active: string | null; compiled: { target: string; dir: string }[] };
+      loader?: unknown;
+      readServer: { url: string; running: boolean };
       plugins: { name: string; enabled: boolean; privileged?: boolean }[];
     };
-    assert.equal(status.loader.registered, false);
+    assert.equal(status.loader, undefined);
+    assert.equal(status.harness.active, "antigravity");
+    assert.ok(Array.isArray(status.harness.compiled));
+    assert.equal(typeof status.readServer.running, "boolean");
+
     const github = status.plugins.find((p) => p.name === "ops-github");
     assert.deepEqual(github && { enabled: github.enabled, privileged: github.privileged }, {
       enabled: true,
@@ -133,7 +174,12 @@ describe("ops-control tools", () => {
   });
 
   it("plugin_set edits only suite.disabledPlugins and refuses the always-on plugins", () => {
-    call("control_plugin_set", { plugin: "ops-latex", enabled: false });
+    const res = call("control_plugin_set", { plugin: "ops-latex", enabled: false }) as {
+      disabledPlugins: string[];
+      next: string;
+    };
+    assert.deepEqual(res.disabledPlugins, ["ops-latex"]);
+    assert.match(res.next, /litemcp compile/);
     assert.deepEqual(config().suite.disabledPlugins, ["ops-latex"]);
     assert.equal(config().providers.github.allowPrivileged, false);
     call("control_plugin_set", { plugin: "ops-latex", enabled: true });

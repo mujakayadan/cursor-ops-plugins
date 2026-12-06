@@ -4,24 +4,24 @@ import { join } from "node:path";
 import { resolveBinary } from "../packages/core/cli.ts";
 import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
-import { SUITE_LOADED_ENV, suitePlugins } from "../packages/core/suite.ts";
 import control from "../plugins/ops-control/provider.ts";
-import { PLUGINS_DIR, REPO_ROOT } from "./lib.ts";
-import { ensureServer, serveLogPath, stopServer } from "./serve-client.ts";
+import { REPO_ROOT } from "./lib.ts";
+import { ensureServer, serveCommandArgs, serveLogPath, stopServer } from "./serve-client.ts";
 import { worktree } from "./worktree.ts";
 
-const USAGE = `ops — the ops plugin suite from the terminal
+const USAGE = `ops — manage the tickit plugin suite from the terminal
 
-  ops status              loader, read server, plugins, review settings (refreshes a stale read server)
+  ops status              suite checkout, host harness, shared read hub, plugins, review settings
   ops setup [options]     install the CLIs the enabled plugins need (ops setup --help)
-  ops doctor [--json]     check CLIs, loader, config and sign-in per tier, with a fix for each failure
+  ops doctor [--dir <d>] [--json]
+                          check runtime, litemcp, read hub, config, and sign-in per tier
   ops serve [--background|--stop|--restart]
-                          the shared read-tier MCP server (foreground by default)
+                          the shared read-tier MCP hub via litemcp serve (foreground by default)
   ops worktree add|list|remove …
                           linked checkouts for concurrent agents (ops worktree --help)
-  ops agent [args...]     the Cursor CLI agent with every enabled suite plugin
-  ops install             register the suite loader, the ops command and the read server token
-  ops uninstall           remove them`;
+  ops install [--to <harness>] [--out <dir>] [--no-user-env]
+                          set up ~/.ops/, the ops command, read hub token, and compile harness bundles
+  ops uninstall           remove the ops command and read hub token`;
 
 const SCRIPTS = {
   setup: "setup.ts",
@@ -30,14 +30,8 @@ const SCRIPTS = {
   uninstall: "install.ts",
 } as const;
 
-type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree" | "agent";
-const COMMANDS: readonly string[] = [
-  ...Object.keys(SCRIPTS),
-  "status",
-  "serve",
-  "worktree",
-  "agent",
-];
+type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree";
+const COMMANDS: readonly string[] = [...Object.keys(SCRIPTS), "status", "serve", "worktree"];
 
 function script(file: string, args: string[]): number {
   const result = spawnSync(process.execPath, [join(REPO_ROOT, "scripts", file), ...args], {
@@ -48,25 +42,31 @@ function script(file: string, args: string[]): number {
 
 interface Status {
   suite: { root: string; branch: string | null; head: string | null };
-  loader: { registered: boolean; command: string | null; fix?: string };
-  readServer: { url: string; running: boolean; pid?: number; current?: boolean; fix?: string };
+  harness: { active: string | null; compiled: { target: string; dir: string }[] };
+  readServer: {
+    url: string;
+    running: boolean;
+    pid?: number;
+    servers?: string[];
+    fix?: string;
+  };
   plugins: { name: string; version: string; enabled: boolean; privileged?: boolean }[];
   review: { enabled: boolean; lenses: Record<string, boolean> };
 }
 
 async function status(): Promise<number> {
-  // Refresh when HEAD moved (merge, pull) so read tools match this checkout without a window reload.
   await ensureServer();
   const tool = control.tools.find((t) => t.name === "control_status");
   if (!tool) return 1;
   const s = (await tool.run({}, makeContext(control, tool, loadConfig()))) as Status;
   const server = s.readServer;
   console.log(`suite   ${s.suite.root} (${s.suite.branch ?? "detached"} @ ${s.suite.head ?? "?"})`);
+  const compiled = s.harness.compiled.map((c) => `${c.target} (${c.dir})`).join(", ");
   console.log(
-    `loader  ${s.loader.registered ? s.loader.command : `not registered. ${s.loader.fix}`}`,
+    `harness ${s.harness.active ?? "terminal"}${compiled ? `; compiled: ${compiled}` : ""}`,
   );
   console.log(
-    `server  ${server.running ? `${server.url} pid ${server.pid}${server.current ? "" : " (older commit; run ops serve --restart)"}` : `down. ${server.fix}`}`,
+    `server  ${server.running ? `${server.url} pid ${server.pid} (${server.servers?.length ?? 0} servers)` : `down. ${server.fix}`}`,
   );
   const lenses = Object.entries(s.review.lenses)
     .map(([id, on]) => `${id}${on ? "" : " (off)"}`)
@@ -88,8 +88,20 @@ async function stopOrReport(): Promise<boolean> {
 async function serve(args: string[]): Promise<number> {
   const [mode] = args;
   switch (mode) {
-    case undefined:
-      return script("serve.ts", []);
+    case undefined: {
+      let bin: ReturnType<typeof resolveBinary>;
+      try {
+        bin = resolveBinary("litemcp");
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        return 1;
+      }
+      const result = spawnSync(bin.command, [...bin.prefixArgs, ...serveCommandArgs()], {
+        cwd: REPO_ROOT,
+        stdio: "inherit",
+      });
+      return result.status ?? 1;
+    }
     case "--stop":
       return (await stopOrReport()) ? 0 : 1;
     case "--restart":
@@ -97,7 +109,9 @@ async function serve(args: string[]): Promise<number> {
       if (mode === "--restart" && !(await stopOrReport())) return 1;
       const health = await ensureServer();
       console.log(
-        health ? `read server pid ${health.pid}` : `did not start; see ${serveLogPath()}`,
+        health
+          ? `read hub pid ${health.pid} (${health.servers.length} servers)`
+          : `did not start; see ${serveLogPath()}`,
       );
       return health ? 0 : 1;
     }
@@ -105,28 +119,6 @@ async function serve(args: string[]): Promise<number> {
       console.error(USAGE);
       return 64;
   }
-}
-
-async function agent(args: string[]): Promise<number> {
-  let bin: ReturnType<typeof resolveBinary>;
-  try {
-    bin = resolveBinary("agent");
-  } catch {
-    console.error(
-      "The Cursor CLI (`agent`) is not installed. Windows: irm 'https://cursor.com/install?win32=true' | iex; macOS/Linux: curl https://cursor.com/install -fsS | bash",
-    );
-    return 1;
-  }
-  if (!(await ensureServer())) console.error(`read server did not start; see ${serveLogPath()}`);
-  const plugins = suitePlugins(PLUGINS_DIR, loadConfig().suite.disabledPlugins).filter(
-    (p) => p.enabled,
-  );
-  const result = spawnSync(
-    bin.command,
-    [...bin.prefixArgs, ...plugins.flatMap((p) => ["--plugin-dir", p.path]), ...args],
-    { stdio: "inherit", env: { ...process.env, [SUITE_LOADED_ENV]: "1" } },
-  );
-  return result.status ?? 1;
 }
 
 async function main(command: Command, args: string[]): Promise<number> {
@@ -137,8 +129,6 @@ async function main(command: Command, args: string[]): Promise<number> {
       return serve(args);
     case "worktree":
       return worktree(args);
-    case "agent":
-      return agent(args);
     case "uninstall":
       return script(SCRIPTS.uninstall, ["--uninstall", ...args]);
     case "setup":
