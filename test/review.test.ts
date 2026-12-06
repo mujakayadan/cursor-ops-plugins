@@ -129,6 +129,37 @@ describe("review coordination", () => {
       /security-reviewer.*performance-reviewer|performance-reviewer.*security-reviewer/,
     );
   });
+
+  it("preserves edits across Antigravity mid-turn PreInvocation calls and completes after one review round", () => {
+    recordPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "fix query", loopCount: 0 }),
+      "security",
+      cfg,
+    );
+    edit("src/rows.ts", CODE);
+    // Tool step repeats lastUserInput after the edit.
+    recordPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "fix query", loopCount: 0 }),
+      "security",
+      cfg,
+    );
+    const first = requestReview(
+      turn({ harness: "antigravity", status: "completed", loopCount: 0 }),
+      cfg,
+    );
+    assert.match(first.followupMessage ?? "", /`src\/rows\.ts`/);
+
+    // Continuation after review block repeats lastUserInput at loopCount 1.
+    recordPrompt(
+      turn({ harness: "antigravity", event: "beforePrompt", prompt: "fix query", loopCount: 1 }),
+      "security",
+      cfg,
+    );
+    assert.deepEqual(
+      requestReview(turn({ harness: "antigravity", status: "completed", loopCount: 1 }), cfg),
+      {},
+    );
+  });
 });
 
 describe("review scanner", () => {

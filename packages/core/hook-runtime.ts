@@ -1,4 +1,33 @@
+import { createHash } from "node:crypto";
 import type { CanonicalHookEvent, CanonicalHookInput, CanonicalHookResult } from "./types.ts";
+
+export interface TurnPromptEvent {
+  t: string;
+  promptHash?: string;
+}
+
+/** Hash prompt text without storing raw user input in hook state logs. */
+export function hashPrompt(prompt: string | undefined): string {
+  return createHash("sha256")
+    .update((prompt ?? "").trim())
+    .digest("hex");
+}
+
+/**
+ * True when `beforePrompt` fires mid-turn rather than opening a new user turn
+ * (e.g. Antigravity `PreInvocation` repeating `lastUserInput` on tool steps and Stop retries).
+ */
+export function isMidTurnPrompt(
+  events: readonly TurnPromptEvent[],
+  payload: CanonicalHookInput,
+  isFollowup: boolean,
+): boolean {
+  if (!isFollowup && (payload.loopCount ?? 0) > 0) return true;
+  if (payload.harness !== "antigravity" || isFollowup) return false;
+  const hash = hashPrompt(payload.prompt);
+  const lastDone = events.findLastIndex((e) => e.t === "done");
+  return events.slice(lastDone + 1).some((e) => e.t === "prompt" && e.promptHash === hash);
+}
 
 export type HookHandler = (
   payload: CanonicalHookInput,
