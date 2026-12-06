@@ -351,7 +351,8 @@ export function assertWorkBranch(branch: string): void {
   }
 }
 
-const BRANCH_NAME = String.raw`(?:${ENV_BRANCHES}|[A-Za-z0-9][A-Za-z0-9-]*\/(?:${BRANCH_TYPES.join("|")})\/[a-z0-9][a-z0-9._-]*)${END}`;
+const BRANCH_BODY = String.raw`(?:${ENV_BRANCHES}|[A-Za-z0-9][A-Za-z0-9-]*\/(?:${BRANCH_TYPES.join("|")})\/[a-z0-9][a-z0-9._-]*)`;
+const BRANCH_NAME = String.raw`(?:"${BRANCH_BODY}"|'${BRANCH_BODY}'|${BRANCH_BODY})${END}`;
 
 export const GITOPS_RULES: ShellRule[] = [
   {
@@ -381,7 +382,7 @@ export const GITOPS_RULES: ShellRule[] = [
     id: "git-branch-name",
     decision: "deny",
     re: re(
-      `${GIT}(?:(?:checkout|switch)\\b${A}\\s-[bBcC]\\s+|branch\\s+(?!-)|worktree\\s+add\\b${A}\\s-[bB]\\s+)(?!['"]?${BRANCH_NAME})[^\\s;&|-]`,
+      `${GIT}(?:(?:checkout|switch)\\b${A}\\s-[bBcC]\\s+|branch\\s+(?!-)|worktree\\s+add\\b${A}\\s-[bB]\\s+)(?!${BRANCH_NAME})[^\\s;&|-]`,
       "",
     ),
     reason: `Branch names must be \`<github-user>/<type>/<kebab-name>\` with type one of ${BRANCH_TYPES.join(", ")} (env branches: main, dev, qa, staging).`,
