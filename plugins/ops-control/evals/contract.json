@@ -1,0 +1,7 @@
+[
+  { "name": "plugin set refuses disabling always-on plugin", "server": "write", "tool": "control_plugin_set", "arguments": { "plugin": "ops-core", "enabled": false }, "expectError": "cannot be disabled" },
+  { "name": "plugin set refuses unknown plugin", "server": "write", "tool": "control_plugin_set", "arguments": { "plugin": "ops-nonexistent", "enabled": false }, "expectError": "No suite plugin" },
+  { "name": "plugin set rejects unknown arguments", "server": "write", "tool": "control_plugin_set", "arguments": { "plugin": "ops-latex", "enabled": true, "extra": true }, "expectError": "is not allowed" },
+  { "name": "review set requires lens and lensEnabled together", "server": "write", "tool": "control_review_set", "arguments": { "lens": "security" }, "expectError": "Pass `lens` and `lensEnabled` together" },
+  { "name": "profile set rejects unknown expertise", "server": "write", "tool": "control_profile_set", "arguments": { "expertise": "wizard" }, "expectError": "must be one of" }
+]

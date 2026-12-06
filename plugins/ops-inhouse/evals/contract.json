@@ -1,0 +1,7 @@
+[
+  { "name": "upload rejects relative path", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "relative/doc.pdf" }, "expectError": "must be absolute" },
+  { "name": "upload rejects parent traversal", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "/tmp/../etc/passwd" }, "expectError": "must not contain '..'" },
+  { "name": "upload rejects unknown arguments", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "/tmp/doc.pdf", "extra": true }, "expectError": "is not allowed" },
+  { "name": "reply rejects malformed threadId", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "../etc", "message": "hello" }, "expectError": "Invalid arguments" },
+  { "name": "reply rejects empty message", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "message": "" }, "expectError": "too short" }
+]

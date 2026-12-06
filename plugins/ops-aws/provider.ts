@@ -194,6 +194,7 @@ const tools = [
     title: "List S3 buckets",
     tier: "read",
     description: "S3 buckets in the account.",
+    scope,
     run: async (_a, { cli }) =>
       (await cli<{ Buckets?: JsonObject[] }>(["s3api", "list-buckets"], { parse: "json" }))
         .Buckets ?? [],
@@ -444,6 +445,7 @@ const tools = [
     description:
       "Unblended cost grouped by service for the last N days (Cost Explorer; small per-request charge).",
     input: obj({ days: int("Look-back days.", { minimum: 1, maximum: 365, default: 30 }) }),
+    scope,
     run: async (a, { cli }) => {
       const end = new Date();
       const start = new Date(end.getTime() - a.days * 86400000);
