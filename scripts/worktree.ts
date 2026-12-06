@@ -1,24 +1,31 @@
 #!/usr/bin/env node
 // Linked worktrees for concurrent agents on this suite checkout.
 import { spawnSync } from "node:child_process";
-import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertWorkBranch } from "../plugins/ops-core/hooks/guardrails.ts";
 import { REPO_ROOT } from "./lib.ts";
 
 const USAGE = `ops worktree — linked checkouts for concurrent agents on this suite
 
-  ops worktree add <user>/<type>/<kebab-name>   create from origin/dev under <repo>-wt/<user>/<type>/<kebab>
+  ops worktree add <user>/<type>/<kebab-name>   create from origin/dev under $OPS_WORKTREE_ROOT/<repo>/<user>/<type>/<kebab> (default: <tmpdir>/ops-worktrees)
   ops worktree list                             show linked worktrees
   ops worktree remove <user>/<type>/<kebab-name>
                                                 remove the linked checkout and delete the local branch when it is merged into HEAD`;
 
 export { assertWorkBranch };
 
-/** Sibling directory `<repo>-wt/<user>/<type>/<kebab>` for a work branch. */
-export function worktreePath(repoRoot: string, branch: string): string {
+/** Base directory for linked worktrees: `OPS_WORKTREE_ROOT` if set, otherwise `<tmpdir>/ops-worktrees`. */
+export function worktreeBaseDir(worktreeRoot?: string): string {
+  const configured = (worktreeRoot ?? process.env.OPS_WORKTREE_ROOT ?? "").trim();
+  return configured ? resolve(configured) : join(tmpdir(), "ops-worktrees");
+}
+
+/** Linked worktree directory `<base>/<repo>/<user>/<type>/<kebab>` for a work branch. */
+export function worktreePath(repoRoot: string, branch: string, worktreeRoot?: string): string {
   assertWorkBranch(branch);
-  return join(dirname(repoRoot), `${basename(repoRoot)}-wt`, ...branch.split("/"));
+  return join(worktreeBaseDir(worktreeRoot), basename(repoRoot), ...branch.split("/"));
 }
 
 function git(args: string[]): string {
