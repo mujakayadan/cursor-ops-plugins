@@ -20,7 +20,7 @@ import {
 } from "../packages/core/suite.ts";
 import type { Config, Provider, ServerTier } from "../packages/core/types.ts";
 import { PLUGINS_DIR, providerPlugins } from "./lib.ts";
-import { ensureServer } from "./serve-client.ts";
+import { ensureServer, hubListenerPid } from "./serve-client.ts";
 
 const USAGE = `Usage: ops doctor [--dir <compiled-dir>] [--json]
 
@@ -124,12 +124,19 @@ row(
 
 await ensureServer();
 const health = await serveHealth();
+const listener = health ? { listening: true } : await hubListenerPid(300);
 row(
   "install",
   `read hub ${SERVE_ORIGIN}`,
-  health ? true : null,
-  health ? `pid ${health.pid} (${health.servers.length} servers)` : "down",
-  "ops serve --background (or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`)",
+  health ? true : listener.listening ? false : null,
+  health
+    ? `pid ${health.pid} (${health.servers.length} servers)`
+    : listener.listening
+      ? `unexpected listener on ${SERVE_ORIGIN}${listener.pid ? ` (pid ${listener.pid})` : ""}`
+      : "down",
+  listener.listening && !health
+    ? "ops serve --restart"
+    : "ops serve --background (or `litemcp serve --config <suite> --token-file ~/.ops/serve.token`)",
 );
 
 if (litemcpBin && bundleDir) {

@@ -30,27 +30,71 @@ export function serveCommandArgs(configDir = REPO_ROOT, tokenFile = serveTokenPa
   ];
 }
 
-async function waitFor(up: boolean, timeoutMs: number): Promise<ServeHealth | undefined> {
+export interface HubListener {
+  listening: boolean;
+  pid?: number;
+}
+
+/** Probe `/health` for any active HTTP listener on the read-hub port, even if non-canonical. */
+export async function hubListenerPid(timeoutMs = 500): Promise<HubListener> {
+  try {
+    const res = await fetch(`${SERVE_ORIGIN}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    const data = (await res.json().catch(() => ({}))) as { pid?: unknown };
+    return {
+      listening: true,
+      ...(typeof data.pid === "number" ? { pid: data.pid } : {}),
+    };
+  } catch {
+    return { listening: false };
+  }
+}
+
+async function waitForDown(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await hubListenerPid(300)).listening) return true;
+    await sleep(150);
+  }
+  return !(await hubListenerPid(300)).listening;
+}
+
+async function waitForUp(timeoutMs: number): Promise<ServeHealth | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const health = await serveHealth(300);
-    if (Boolean(health) === up) return health;
+    if (health) return health;
     await sleep(150);
   }
   return undefined;
 }
 
-export async function stopServer(timeoutMs = 3000): Promise<boolean> {
-  if (!(await serveHealth())) return true;
+export async function stopServer(
+  timeoutMs = 3000,
+  killPid: (pid: number, signal?: NodeJS.Signals | number) => unknown = (pid, sig) =>
+    process.kill(pid, sig),
+): Promise<boolean> {
+  const listener = await hubListenerPid();
+  if (!listener.listening) return true;
+
   const token = serveToken();
-  if (!token) return false;
-  await fetch(`${SERVE_ORIGIN}/shutdown`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(1000),
-  }).catch(() => undefined);
-  await waitFor(false, timeoutMs);
-  return !(await serveHealth());
+  if (token) {
+    await fetch(`${SERVE_ORIGIN}/shutdown`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => undefined);
+    if (await waitForDown(timeoutMs)) return true;
+  }
+
+  if (typeof listener.pid === "number" && listener.pid !== process.pid) {
+    try {
+      killPid(listener.pid, "SIGTERM");
+    } catch {
+      // Process exited or lacks permission; verify port status below.
+    }
+    return waitForDown(timeoutMs);
+  }
+  return false;
 }
 
 /** Start the shared `litemcp serve` read hub in the background if it is not already healthy. */
@@ -79,5 +123,5 @@ export async function ensureServer(timeoutMs = 6000): Promise<ServeHealth | unde
   } finally {
     closeSync(fd);
   }
-  return waitFor(true, timeoutMs);
+  return waitForUp(timeoutMs);
 }
