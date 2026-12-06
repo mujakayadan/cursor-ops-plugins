@@ -339,18 +339,10 @@ const tools = [
     ),
     summarize: (a) => `forward ${a.id.slice(0, 16)} to ${listed(a.to)}`,
     scope: (a, pcfg) => recipientScope(a.to, pcfg),
-    run: async (a, { cli, provider }) => {
-      const args = [
-        "--account",
-        await resolveAccount(cli, provider, a.account),
-        "gmail",
-        "forward",
-        notFlag(a.id, "id"),
-        "--to",
-        a.to.join(","),
-      ];
+    run: (a, ctx) => {
+      const args = ["gmail", "forward", notFlag(a.id, "id"), "--to", a.to.join(",")];
       if (a.body) args.push("--body", a.body);
-      return gog(cli, args);
+      return withAccount(a.account, ctx, args);
     },
   }),
   tool({
@@ -441,10 +433,8 @@ const tools = [
       max: top(50, 250),
       account: accountOpt,
     }),
-    run: async (a, { cli, provider }) => {
+    run: (a, ctx) => {
       const args = [
-        "--account",
-        await resolveAccount(cli, provider, a.account),
         "calendar",
         "events",
         notFlag(a.calendarId ?? "primary", "calendarId"),
@@ -453,7 +443,7 @@ const tools = [
       ];
       if (a.from) args.push("--from", a.from);
       if (a.to) args.push("--to", a.to);
-      return gog(cli, args, true);
+      return withAccount(a.account, ctx, args, true);
     },
   }),
   tool({
@@ -514,10 +504,8 @@ const tools = [
     summarize: (a) =>
       `create "${a.summary}" ${a.from}→${a.to}${a.withMeet ? " [Meet]" : ""}${a.attendees?.length ? ` with ${listed(a.attendees)}` : ""}`,
     scope: (a, pcfg) => recipientScope(a.attendees ?? [], pcfg),
-    run: async (a, { cli, provider }) => {
+    run: (a, ctx) => {
       const args = [
-        "--account",
-        await resolveAccount(cli, provider, a.account),
         "calendar",
         "create",
         notFlag(a.calendarId ?? "primary", "calendarId"),
@@ -528,13 +516,13 @@ const tools = [
         "--to",
         a.to,
         "--timezone",
-        zoneOf(a.timeZone, provider),
+        zoneOf(a.timeZone, ctx.provider),
       ];
       if (a.description) args.push("--description", a.description);
       if (a.location) args.push("--location", a.location);
       if (a.attendees?.length) args.push("--attendees", a.attendees.join(","));
       if (a.withMeet) args.push("--with-meet");
-      return gog(cli, args);
+      return withAccount(a.account, ctx, args);
     },
   }),
   tool({
@@ -562,10 +550,8 @@ const tools = [
     ),
     summarize: (a) => `update event ${a.id.slice(0, 16)}${a.withMeet ? " [+Meet]" : ""}`,
     scope: (a, pcfg) => recipientScope(a.attendees ?? [], pcfg),
-    run: async (a, { cli, provider }) => {
+    run: (a, ctx) => {
       const args = [
-        "--account",
-        await resolveAccount(cli, provider, a.account),
         "calendar",
         "update",
         notFlag(a.calendarId ?? "primary", "calendarId"),
@@ -578,7 +564,7 @@ const tools = [
       if (a.location) args.push("--location", a.location);
       if (a.attendees?.length) args.push("--attendees", a.attendees.join(","));
       if (a.withMeet) args.push("--with-meet");
-      return gog(cli, args);
+      return withAccount(a.account, ctx, args);
     },
   }),
   tool({
@@ -859,16 +845,10 @@ const tools = [
       ["name"],
     ),
     summarize: (a) => `mkdir "${a.name}"${a.parent ? ` under ${a.parent.slice(0, 12)}` : ""}`,
-    run: async (a, { cli, provider }) => {
-      const args = [
-        "--account",
-        await resolveAccount(cli, provider, a.account),
-        "drive",
-        "mkdir",
-        notFlag(a.name, "name"),
-      ];
+    run: (a, ctx) => {
+      const args = ["drive", "mkdir", notFlag(a.name, "name")];
       if (a.parent) args.push("--parent", a.parent);
-      return gog(cli, args);
+      return withAccount(a.account, ctx, args);
     },
   }),
   tool({
