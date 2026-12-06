@@ -241,8 +241,8 @@ Execute the GitHub repository rename `mujakayadan/cursor-ops-plugins` -> `mujaka
 
 **Acceptance criteria**
 
-- [ ] `https://github.com/mujakayadan/tickit` resolves cleanly with passing CI and branch rulesets preserved.
-- [ ] Recompiled bundles in Antigravity and Cursor pass `litemcp doctor --probe-url http://127.0.0.1:47821/health` (`0` warnings, `0` failures).
+- [x] `https://github.com/mujakayadan/tickit` resolves cleanly with passing CI and branch rulesets preserved.
+- [x] Recompiled bundles in Antigravity and Cursor pass `litemcp doctor --probe-url http://127.0.0.1:47821/health` (`0` warnings, `0` failures).
 
 ### T-014 Full security, performance, standards, and docs review pass + ADR acceptance
 
@@ -256,5 +256,5 @@ Run full `pnpm run ci`, `pnpm run templates:test`, `architecture_check`, and `me
 
 **Acceptance criteria**
 
-- [ ] All ADRs (`0001`–`0005`) and `ARCHITECTURE.md` are marked `Accepted` with zero `architecture_check` errors.
+- [x] All ADRs (`0001`–`0005`) and `ARCHITECTURE.md` are marked `Accepted` with zero `architecture_check` errors.
 - [ ] `dev -> main` release lands with green CI and tagged release published on GitHub.
