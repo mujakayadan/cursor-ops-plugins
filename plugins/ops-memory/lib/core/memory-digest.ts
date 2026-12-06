@@ -1,6 +1,7 @@
 // GENERATED from packages/core/memory-digest.ts by scripts/sync-core.ts. Edit the source, then run `pnpm run sync`.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { opsHome } from "./config.ts";
 import { findSecrets } from "./redact.ts";
 
@@ -24,13 +25,72 @@ interface GraphFile {
   entities?: Entity[];
 }
 
+function sqlitePath(): string {
+  const override = process.env.OPS_MEMORY_FILE;
+  if (override) {
+    return /\.json$/i.test(override) ? override.replace(/\.json$/i, ".sqlite") : override;
+  }
+  return join(opsHome(), "memory", "memory.sqlite");
+}
+
 function graphPath(): string {
-  return process.env.OPS_MEMORY_FILE || join(opsHome(), "memory", "graph.json");
+  const override = process.env.OPS_MEMORY_FILE;
+  if (override) {
+    return /\.json$/i.test(override) ? override : join(dirname(override), "graph.json");
+  }
+  return join(opsHome(), "memory", "graph.json");
 }
 
 let cache: { path: string; mtimeMs: number; size: number; entities: Entity[] } | undefined;
 
+function loadFromSqlite(dbPath: string): Entity[] | null {
+  if (!existsSync(dbPath)) return null;
+  const { mtimeMs, size } = statSync(dbPath);
+  if (cache?.path === dbPath && cache.mtimeMs === mtimeMs && cache.size === size) {
+    return cache.entities;
+  }
+  let entities: Entity[] = [];
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 5000");
+    const nodes = db
+      .prepare("SELECT id, name, type FROM nodes WHERE scope = 'user' ORDER BY name ASC")
+      .all() as unknown as { id: number; name: string; type: string }[];
+    if (nodes.length) {
+      const ids = nodes.map((n) => n.id);
+      const placeholders = ids.map(() => "?").join(",");
+      const obsRows = db
+        .prepare(
+          `SELECT node_id, content, valid_from FROM observations WHERE node_id IN (${placeholders}) AND valid_to IS NULL ORDER BY id ASC`,
+        )
+        .all(...ids) as unknown as { node_id: number; content: string; valid_from: string }[];
+      const byNode = new Map<number, Observation[]>();
+      for (const o of obsRows) {
+        const list = byNode.get(o.node_id) ?? [];
+        list.push({ text: o.content, at: o.valid_from });
+        byNode.set(o.node_id, list);
+      }
+      entities = nodes.map((n) => ({
+        name: n.name,
+        type: n.type,
+        scope: "user",
+        observations: byNode.get(n.id) ?? [],
+      }));
+    }
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+  cache = { path: dbPath, mtimeMs, size, entities };
+  return entities;
+}
+
 function loadUserEntities(): Entity[] {
+  const fromSqlite = loadFromSqlite(sqlitePath());
+  if (fromSqlite !== null) return fromSqlite;
+
   const path = graphPath();
   if (!existsSync(path)) return [];
   const { mtimeMs, size } = statSync(path);
