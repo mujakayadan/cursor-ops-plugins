@@ -32,13 +32,13 @@ const mentions = (token: string) => new RegExp(`(?<![\\w-])${escapeRegExp(token)
 
 /** Identifiers an edit removed that appear nowhere in the edited file. */
 export function removedIdentifiers(
-  edits: { old_string?: string; new_string?: string }[],
+  edits: { oldString?: string | undefined; newString?: string | undefined }[],
   fileText: string | undefined,
 ): string[] {
-  const after = fileText ?? edits.map((e) => e.new_string ?? "").join("\n");
+  const after = fileText ?? edits.map((e) => e.newString ?? "").join("\n");
   const removed = new Set<string>();
   for (const e of edits) {
-    for (const [token] of (e.old_string ?? "").matchAll(TOKEN)) {
+    for (const [token] of (e.oldString ?? "").matchAll(TOKEN)) {
       if (token.length >= MIN_TOKEN && !mentions(token).test(after)) removed.add(token);
     }
   }

@@ -1,24 +1,36 @@
 [
   {
     "name": "read tool allowed",
-    "event": "beforeMCPExecution",
-    "input": { "mcp_server_name": "ops-google-read", "tool_name": "google_whoami", "tool_input": "{}" },
-    "expect": { "permission": "allow" }
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-google-read",
+      "mcpTool": "google_whoami",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "write tool asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-google-write",
-      "tool_name": "google_mail_send",
-      "tool_input": "{\"to\":[\"ada@example.com\"],\"subject\":\"Hi\",\"body\":\"Hello\"}"
+      "mcpServer": "ops-google-write",
+      "mcpTool": "google_mail_send",
+      "toolInput": "{\"to\":[\"ada@example.com\"],\"subject\":\"Hi\",\"body\":\"Hello\"}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   },
   {
     "name": "gog send asks",
-    "event": "beforeShellExecution",
-    "input": { "command": "gog gmail send --to ada@example.com --subject Hi --body Hello" },
-    "expect": { "permission": "ask" }
+    "event": "beforeShell",
+    "input": {
+      "command": "gog gmail send --to ada@example.com --subject Hi --body Hello"
+    },
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]

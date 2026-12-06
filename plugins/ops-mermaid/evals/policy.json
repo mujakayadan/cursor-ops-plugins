@@ -1,7 +1,62 @@
 [
-  { "name": "status allowed", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-mermaid-read", "tool_name": "mermaid_status", "tool_input": "{}" }, "expect": { "permission": "allow" } },
-  { "name": "preview allowed", "event": "beforeMCPExecution", "input": { "mcp_server_name": "plugin-ops-mermaid-ops-mermaid-read", "tool_name": "mermaid_preview", "tool_input": "{\"source\":\"flowchart LR\\n  A --> B\"}" }, "expect": { "permission": "allow" } },
-  { "name": "render asks", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-mermaid-write", "tool_name": "mermaid_render", "tool_input": "{\"source\":\"flowchart LR\\n  A --> B\",\"output\":\"C:\\\\code\\\\docs\\\\flow.svg\"}" }, "expect": { "permission": "ask" } },
-  { "name": "render on read server denied", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-mermaid-read", "tool_name": "mermaid_render", "tool_input": "{}" }, "expect": { "permission": "deny" } },
-  { "name": "unknown mermaid tool denied", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-mermaid-write", "tool_name": "mermaid_exec", "tool_input": "{}" }, "expect": { "permission": "deny" } }
+  {
+    "name": "status allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-mermaid-read",
+      "mcpTool": "mermaid_status",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "preview allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "plugin-ops-mermaid-ops-mermaid-read",
+      "mcpTool": "mermaid_preview",
+      "toolInput": "{\"source\":\"flowchart LR\\n  A --> B\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "render asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-mermaid-write",
+      "mcpTool": "mermaid_render",
+      "toolInput": "{\"source\":\"flowchart LR\\n  A --> B\",\"output\":\"C:\\\\code\\\\docs\\\\flow.svg\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "render on read server denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-mermaid-read",
+      "mcpTool": "mermaid_render",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "unknown mermaid tool denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-mermaid-write",
+      "mcpTool": "mermaid_exec",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  }
 ]

@@ -6,7 +6,7 @@
 
 import { spawnSync } from "node:child_process";
 import { isAbsolute, resolve } from "node:path";
-import type { Decision, HookPayload, ShellRule } from "../lib/core/types.ts";
+import type { CanonicalHookInput, Decision, ShellRule } from "../lib/core/types.ts";
 
 const PROTECTED_BRANCHES = "(?:main|master|dev|qa|staging|production|prod|release|develop|trunk)";
 // GitOps environment branches: changed only through pull requests.
@@ -277,8 +277,8 @@ function resolveGitRepoForSegment(
   return effectiveCwd ?? fallbackCwd;
 }
 
-function gitTargetsEnvBranch(p: HookPayload, ruleRe: RegExp): boolean {
-  const baseCwd = p.cwd || p.workspace_roots?.[0];
+function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
+  const baseCwd = p.cwd || p.workspaceRoots?.[0];
   if (!p.command) {
     return Boolean(baseCwd) && ENV_BRANCH_RE.test(currentBranch(baseCwd) ?? "");
   }

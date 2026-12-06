@@ -1,32 +1,38 @@
 [
   {
     "name": "status is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-yarba-read",
-      "tool_name": "yarba_status",
-      "tool_input": "{}"
+      "mcpServer": "ops-yarba-read",
+      "mcpTool": "yarba_status",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "portfolio is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-yarba-read",
-      "tool_name": "yarba_portfolio",
-      "tool_input": "{}"
+      "mcpServer": "ops-yarba-read",
+      "mcpTool": "yarba_portfolio",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "unknown yarba tool denied",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-yarba-read",
-      "tool_name": "yarba_shell",
-      "tool_input": "{}"
+      "mcpServer": "ops-yarba-read",
+      "mcpTool": "yarba_shell",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "deny" }
+    "expect": {
+      "decision": "deny"
+    }
   }
 ]

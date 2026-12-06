@@ -10,21 +10,21 @@ import {
   recordHarvestPrompt,
   requestHarvest,
 } from "../packages/core/memory-harvest.ts";
-import type { Config, HookPayload } from "../packages/core/types.ts";
+import type { CanonicalHookInput, Config } from "../packages/core/types.ts";
 
 const REVIEW_MARKER = "[ops-review]";
 
 let dir: string;
 let cfg: Config;
 
-const turn = (gen: string, extra: Partial<HookPayload> = {}): HookPayload => ({
-  conversation_id: "c1",
-  generation_id: gen,
+const turn = (extra: Partial<CanonicalHookInput> = {}): CanonicalHookInput => ({
+  harness: "canonical",
+  event: "stop",
+  conversationId: "c1",
   ...extra,
 });
 
-const stop = (gen: string, loop = 0) =>
-  requestHarvest(turn(gen, { status: "completed", loop_count: loop }), cfg);
+const stop = (loop = 0) => requestHarvest(turn({ status: "completed", loopCount: loop }), cfg);
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ops-harvest-"));
@@ -44,46 +44,58 @@ afterEach(() => {
 
 describe("memory harvest", () => {
   it("requests one harvest after a user turn", () => {
-    recordHarvestPrompt(turn("g1", { prompt: "My mailing address is 1 Main St." }), cfg);
-    const message = stop("g1").followup_message ?? "";
+    recordHarvestPrompt(
+      turn({ event: "beforePrompt", prompt: "My mailing address is 1 Main St." }),
+      cfg,
+    );
+    const message = stop().followupMessage ?? "";
     assert.ok(message.startsWith(MEMORY_MARKER));
     assert.match(message, /memory_remember/);
     assert.match(message, /this turn only/i);
   });
 
   it("answers every stop of the same turn identically", () => {
-    recordHarvestPrompt(turn("g1", { prompt: "Prefer pnpm" }), cfg);
-    const first = stop("g1");
-    const second = stop("g1");
-    assert.ok(first.followup_message);
+    recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
+    const first = stop();
+    const second = stop();
+    assert.ok(first.followupMessage);
     assert.deepEqual(second, first);
   });
 
   it("does not harvest ops-review or harvest follow-ups", () => {
-    recordHarvestPrompt(turn("g1", { prompt: "Prefer pnpm" }), cfg);
-    assert.ok(stop("g1").followup_message);
-    recordHarvestPrompt(turn("g2", { prompt: `${REVIEW_MARKER} Automatic review` }), cfg);
-    assert.deepEqual(stop("g2", 1), {});
-    recordHarvestPrompt(turn("g3", { prompt: `${MEMORY_MARKER} Harvest lasting` }), cfg);
-    assert.deepEqual(stop("g3", 1), {});
+    recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
+    assert.ok(stop().followupMessage);
+    recordHarvestPrompt(
+      turn({ event: "beforePrompt", prompt: `${REVIEW_MARKER} Automatic review` }),
+      cfg,
+    );
+    assert.deepEqual(stop(1), {});
+    recordHarvestPrompt(
+      turn({ event: "beforePrompt", prompt: `${MEMORY_MARKER} Harvest lasting` }),
+      cfg,
+    );
+    assert.deepEqual(stop(1), {});
   });
 
   it("honours the kill switch", () => {
     process.env.OPS_MEMORY_HARVEST = "off";
-    recordHarvestPrompt(turn("g1", { prompt: "Prefer pnpm" }), cfg);
-    assert.deepEqual(stop("g1"), {});
+    recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
+    assert.deepEqual(stop(), {});
   });
 
   it("skips aborted turns and turns without a conversation", () => {
-    recordHarvestPrompt(turn("g1", { prompt: "Prefer pnpm" }), cfg);
-    assert.deepEqual(requestHarvest(turn("g1", { status: "aborted" }), cfg), {});
-    assert.deepEqual(requestHarvest({ status: "completed" }, cfg), {});
+    recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
+    assert.deepEqual(requestHarvest(turn({ status: "aborted" }), cfg), {});
+    assert.deepEqual(
+      requestHarvest({ harness: "canonical", event: "stop", status: "completed" }, cfg),
+      {},
+    );
   });
 
   it("skips when harvest is disabled in config", () => {
     cfg = deepMerge(cfg, { memory: { harvest: { enabled: false } } });
-    recordHarvestPrompt(turn("g1", { prompt: "Prefer pnpm" }), cfg);
-    assert.deepEqual(stop("g1"), {});
+    recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
+    assert.deepEqual(stop(), {});
   });
 });
 

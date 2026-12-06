@@ -96,7 +96,12 @@ describe("gitops branch guardrails", () => {
       env: withoutGitRepoEnv({ ...process.env, ...IDENTITY }),
     });
   const decideIn = (cwd: string, command: string) =>
-    evaluateShell(normalizeCommand(command), SHELL_RULES, { cwd, command }).permission;
+    evaluateShell(normalizeCommand(command), SHELL_RULES, {
+      harness: "canonical",
+      event: "beforeShell",
+      cwd,
+      command,
+    }).permission;
 
   it("blocks commits and pushes on env branches, not on feature branches", () => {
     const dir = mkdtempSync(join(tmpdir(), "ops-gitops-"));
