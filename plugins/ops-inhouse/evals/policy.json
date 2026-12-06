@@ -1,22 +1,26 @@
 [
   {
     "name": "read tool allowed",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-inhouse-read",
-      "tool_name": "inhouse_status",
-      "tool_input": "{}"
+      "mcpServer": "ops-inhouse-read",
+      "mcpTool": "inhouse_status",
+      "toolInput": "{}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "write tool asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-inhouse-write",
-      "tool_name": "inhouse_upload",
-      "tool_input": "{\"path\":\"/tmp/evidence.pdf\"}"
+      "mcpServer": "ops-inhouse-write",
+      "mcpTool": "inhouse_upload",
+      "toolInput": "{\"path\":\"/tmp/evidence.pdf\"}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]

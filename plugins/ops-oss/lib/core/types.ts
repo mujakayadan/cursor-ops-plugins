@@ -127,34 +127,74 @@ export interface Tool<A extends object = Args> {
   run(args: NoInfer<A>, ctx: ToolContext): unknown;
 }
 
-export interface HookPayload {
-  hook_event_name?: string;
-  conversation_id?: string;
-  generation_id?: string;
-  command?: string;
-  cwd?: string;
-  workspace_roots?: string[];
-  mcp_server_name?: string;
-  tool_name?: string;
-  tool_input?: unknown;
-  prompt?: string;
-  output?: string;
-  duration?: number;
-  sandbox?: boolean;
-  result_json?: string;
-  file_path?: string;
-  edits?: { old_string?: string; new_string?: string }[];
-  status?: "completed" | "aborted" | "error";
-  loop_count?: number;
+export type HarnessId =
+  | "canonical"
+  | "cursor"
+  | "antigravity"
+  | "claude-code"
+  | "codex"
+  | "gemini-cli"
+  | "opencode"
+  | "copilot";
+
+export type CanonicalHookEvent =
+  | "sessionStart"
+  | "beforePrompt"
+  | "beforeShell"
+  | "beforeMcp"
+  | "afterShell"
+  | "afterMcp"
+  | "afterFileEdit"
+  | "preToolUse"
+  | "postToolUse"
+  | "stop";
+
+export type HookDecision = "allow" | "ask" | "deny" | "force_ask";
+
+export type RuleTrigger = "always_on" | "glob" | "model_decision" | "manual";
+
+export interface CanonicalRule {
+  name: string;
+  description?: string | undefined;
+  trigger: RuleTrigger;
+  globs?: string[] | undefined;
+  content: string;
+  sourcePath?: string | undefined;
 }
 
-export interface HookResponse {
-  permission?: Decision;
-  continue?: boolean;
-  user_message?: string;
-  agent_message?: string;
-  followup_message?: string;
-  additional_context?: string;
+export interface CanonicalHookInput {
+  harness: HarnessId;
+  event: CanonicalHookEvent;
+  conversationId?: string | undefined;
+  cwd?: string | undefined;
+  workspaceRoots?: string[] | undefined;
+  prompt?: string | undefined;
+  command?: string | undefined;
+  mcpServer?: string | undefined;
+  mcpTool?: string | undefined;
+  toolName?: string | undefined;
+  toolInput?: unknown;
+  filePath?: string | undefined;
+  edits?: Array<{ oldString?: string | undefined; newString?: string | undefined }> | undefined;
+  output?: string | undefined;
+  resultJson?: string | undefined;
+  error?: string | undefined;
+  status?: string | undefined;
+  loopCount?: number | undefined;
+  continuationActive?: boolean | undefined;
+  terminationReason?: string | undefined;
+  raw?: Record<string, unknown> | undefined;
+}
+
+export interface CanonicalHookResult {
+  decision?: HookDecision | undefined;
+  continue?: boolean | undefined;
+  reason?: string | undefined;
+  userMessage?: string | undefined;
+  agentMessage?: string | undefined;
+  followupMessage?: string | undefined;
+  additionalContext?: string | undefined;
+  overwrite?: Record<string, unknown> | undefined;
 }
 
 export interface ShellRule {
@@ -163,7 +203,7 @@ export interface ShellRule {
   re: RegExp;
   reason: string;
   /** Applies the rule only in some contexts (e.g. inside a uv project). */
-  when?(payload: HookPayload): boolean;
+  when?(payload: CanonicalHookInput): boolean;
 }
 
 /** How `ops setup` installs a binary; it prefers pnpm, then winget on Windows or Homebrew elsewhere. */

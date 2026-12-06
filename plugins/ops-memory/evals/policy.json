@@ -2,41 +2,49 @@
   {
     "name": "session start injects user-scope digest",
     "event": "sessionStart",
-    "input": { "session_id": "eval", "is_background_agent": false },
-    "env": { "OPS_HOME": "../../evals/fixtures/memory-digest" },
+    "input": {},
+    "env": {
+      "OPS_HOME": "../../evals/fixtures/memory-digest"
+    },
     "expect": {},
     "match": {
-      "additional_context": "Knowledge graph \\(user scope\\)[\\s\\S]*Alex \\(person\\)[\\s\\S]*Prefers Example City mailing address"
+      "additionalContext": "Knowledge graph \\(user scope\\)[\\s\\S]*Alex \\(person\\)[\\s\\S]*Prefers Example City mailing address"
     }
   },
   {
     "name": "search is a read",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-memory-read",
-      "tool_name": "memory_search",
-      "tool_input": "{\"query\":\"orders\"}"
+      "mcpServer": "ops-memory-read",
+      "mcpTool": "memory_search",
+      "toolInput": "{\"query\":\"orders\"}"
     },
-    "expect": { "permission": "allow" }
+    "expect": {
+      "decision": "allow"
+    }
   },
   {
     "name": "remember asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-memory-write",
-      "tool_name": "memory_remember",
-      "tool_input": "{\"entities\":[{\"name\":\"orders-api\",\"type\":\"component\"}]}"
+      "mcpServer": "ops-memory-write",
+      "mcpTool": "memory_remember",
+      "toolInput": "{\"entities\":[{\"name\":\"orders-api\",\"type\":\"component\"}]}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   },
   {
     "name": "forget asks",
-    "event": "beforeMCPExecution",
+    "event": "beforeMcp",
     "input": {
-      "mcp_server_name": "ops-memory-write",
-      "tool_name": "memory_forget",
-      "tool_input": "{\"entities\":[\"orders-api\"]}"
+      "mcpServer": "ops-memory-write",
+      "mcpTool": "memory_forget",
+      "toolInput": "{\"entities\":[\"orders-api\"]}"
     },
-    "expect": { "permission": "ask" }
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]

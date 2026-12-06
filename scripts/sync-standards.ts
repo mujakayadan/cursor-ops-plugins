@@ -60,8 +60,8 @@ const FRAGMENT_DIR = join(REPO_ROOT, "templates", "_shared", "standards");
 function render(s: Standard, body: string): string {
   return [
     "---",
+    "trigger: always_on",
     `description: ${s.description}`,
-    "alwaysApply: true",
     "---",
     "",
     `<!-- Generated from templates/_shared/standards/${s.fragment}.md by scripts/sync-standards.ts. -->`,
@@ -82,11 +82,11 @@ for (const s of STANDARDS) {
     console.error(`templates/_shared/standards/${s.fragment}.md must not contain Jinja syntax`);
     process.exit(1);
   }
-  const target = join(PLUGINS_DIR, s.plugin, "rules", `${s.fragment}.mdc`);
+  const target = join(PLUGINS_DIR, s.plugin, "rules", `${s.fragment}.md`);
   const expected = render(s, body);
   if (existsSync(target) && readFileSync(target, "utf8") === expected) continue;
   drift++;
-  if (check) console.error(`drift: plugins/${s.plugin}/rules/${s.fragment}.mdc`);
+  if (check) console.error(`drift: plugins/${s.plugin}/rules/${s.fragment}.md`);
   else writeFileSync(target, expected);
 }
 

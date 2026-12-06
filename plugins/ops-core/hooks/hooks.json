@@ -1,29 +1,43 @@
 {
   "version": 1,
   "hooks": {
-    "sessionStart": [{ "command": "node ./hooks/session.ts sessionStart", "timeout": 10 }],
-    "beforeSubmitPrompt": [
-      { "command": "node ./hooks/core-guard.ts beforeSubmitPrompt", "timeout": 10 }
-    ],
-    "beforeShellExecution": [
+    "sessionStart": [
       {
-        "command": "node ./hooks/core-guard.ts beforeShellExecution",
+        "command": "node ./hooks/session.ts sessionStart",
+        "timeout": 10
+      }
+    ],
+    "beforePrompt": [
+      {
+        "command": "node ./hooks/core-guard.ts beforePrompt",
+        "timeout": 10
+      }
+    ],
+    "beforeShell": [
+      {
+        "command": "node ./hooks/core-guard.ts beforeShell",
         "timeout": 10,
         "failClosed": true
       }
     ],
-    "beforeMCPExecution": [
+    "beforeMcp": [
       {
-        "command": "node ./hooks/core-guard.ts beforeMCPExecution",
+        "command": "node ./hooks/core-guard.ts beforeMcp",
         "timeout": 10,
         "failClosed": true
       }
     ],
-    "afterShellExecution": [
-      { "command": "node ./hooks/core-guard.ts afterShellExecution", "timeout": 10 }
+    "afterShell": [
+      {
+        "command": "node ./hooks/core-guard.ts afterShell",
+        "timeout": 10
+      }
     ],
-    "afterMCPExecution": [
-      { "command": "node ./hooks/core-guard.ts afterMCPExecution", "timeout": 10 }
+    "afterMcp": [
+      {
+        "command": "node ./hooks/core-guard.ts afterMcp",
+        "timeout": 10
+      }
     ]
   }
 }

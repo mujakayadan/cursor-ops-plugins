@@ -1,24 +1,243 @@
 [
-  { "name": "plan import asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_issues_import", "tool_input": "{\"repo\":\"acme/app\",\"issues\":[{\"key\":\"T-001\",\"title\":\"x\",\"body\":\"y\"}]}" }, "expect": { "permission": "ask" } },
-  { "name": "read tool allowed", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-read", "tool_name": "github_pr_list", "tool_input": "{\"repo\":\"acme/app\"}" }, "expect": { "permission": "allow" } },
-  { "name": "write tool asks", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_pr_create", "tool_input": "{\"repo\":\"acme/app\",\"title\":\"x\",\"body\":\"y\",\"head\":\"f\"}" }, "expect": { "permission": "ask" } },
-  { "name": "namespaced plugin server name recognised", "event": "beforeMCPExecution", "input": { "mcp_server_name": "plugin-ops-github-ops-github-write", "tool_name": "github_pr_comment", "tool_input": "{}" }, "expect": { "permission": "ask" } },
-  { "name": "merge asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_pr_merge", "tool_input": "{\"repo\":\"acme/app\",\"number\":1}" }, "expect": { "permission": "ask" } },
-  { "name": "repo bootstrap asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_repo_bootstrap", "tool_input": "{\"repo\":\"acme/app\"}" }, "expect": { "permission": "ask" } },
-  { "name": "pr edit asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_pr_edit", "tool_input": "{\"repo\":\"acme/app\",\"number\":1,\"base\":\"main\"}" }, "expect": { "permission": "ask" } },
-  { "name": "default branch change asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_repo_set_default_branch", "tool_input": "{\"repo\":\"acme/app\",\"branch\":\"main\"}" }, "expect": { "permission": "ask" } },
-  { "name": "branch delete asks for approval", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_branch_delete", "tool_input": "{\"repo\":\"acme/app\",\"branch\":\"master\"}" }, "expect": { "permission": "ask" } },
-  { "name": "privileged visibility change denied by default", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_repo_set_visibility", "tool_input": "{}" }, "expect": { "permission": "deny" } },
-  { "name": "privileged visibility change asks when enabled", "event": "beforeMCPExecution", "env": { "OPS_ALLOW_PRIVILEGED": "1" }, "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_repo_set_visibility", "tool_input": "{}" }, "expect": { "permission": "ask" } },
-  { "name": "write tool on read server denied", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-read", "tool_name": "github_pr_create", "tool_input": "{}" }, "expect": { "permission": "deny" } },
-  { "name": "unknown tool on own server denied", "event": "beforeMCPExecution", "input": { "mcp_server_name": "ops-github-write", "tool_name": "github_repo_delete", "tool_input": "{}" }, "expect": { "permission": "deny" } },
-  { "name": "other servers deferred", "event": "beforeMCPExecution", "input": { "mcp_server_name": "user-github", "tool_name": "merge_pull_request", "tool_input": "{}" }, "expect": { "permission": "allow" } },
-
-  { "name": "gh repo delete denied", "event": "beforeShellExecution", "input": { "command": "gh repo delete acme/app --yes" }, "expect": { "permission": "deny" } },
-  { "name": "gh pr merge --admin denied", "event": "beforeShellExecution", "input": { "command": "gh pr merge 12 --squash --admin" }, "expect": { "permission": "deny" } },
-  { "name": "gh pr merge asks", "event": "beforeShellExecution", "input": { "command": "gh pr merge 12 --squash" }, "expect": { "permission": "ask" } },
-  { "name": "gh api DELETE asks", "event": "beforeShellExecution", "input": { "command": "gh api -X DELETE repos/acme/app/git/refs/heads/x" }, "expect": { "permission": "ask" } },
-  { "name": "gh.exe secret set asks", "event": "beforeShellExecution", "input": { "command": "gh.exe secret set NPM_TOKEN" }, "expect": { "permission": "ask" } },
-  { "name": "gh pr list allowed", "event": "beforeShellExecution", "input": { "command": "gh pr list --state open" }, "expect": { "permission": "allow" } },
-  { "name": "unrelated command skips gh guard", "event": "beforeShellExecution", "input": { "command": "git status" }, "expect": { "permission": "allow" } }
+  {
+    "name": "plan import asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_issues_import",
+      "toolInput": "{\"repo\":\"acme/app\",\"issues\":[{\"key\":\"T-001\",\"title\":\"x\",\"body\":\"y\"}]}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-read",
+      "mcpTool": "github_pr_list",
+      "toolInput": "{\"repo\":\"acme/app\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "write tool asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_pr_create",
+      "toolInput": "{\"repo\":\"acme/app\",\"title\":\"x\",\"body\":\"y\",\"head\":\"f\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "namespaced plugin server name recognised",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "plugin-ops-github-ops-github-write",
+      "mcpTool": "github_pr_comment",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "merge asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_pr_merge",
+      "toolInput": "{\"repo\":\"acme/app\",\"number\":1}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "repo bootstrap asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_bootstrap",
+      "toolInput": "{\"repo\":\"acme/app\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "pr edit asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_pr_edit",
+      "toolInput": "{\"repo\":\"acme/app\",\"number\":1,\"base\":\"main\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "default branch change asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_set_default_branch",
+      "toolInput": "{\"repo\":\"acme/app\",\"branch\":\"main\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "branch delete asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_branch_delete",
+      "toolInput": "{\"repo\":\"acme/app\",\"branch\":\"master\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "privileged visibility change denied by default",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_set_visibility",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "privileged visibility change asks when enabled",
+    "event": "beforeMcp",
+    "env": {
+      "OPS_ALLOW_PRIVILEGED": "1"
+    },
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_set_visibility",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "write tool on read server denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-read",
+      "mcpTool": "github_pr_create",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "unknown tool on own server denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_repo_delete",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "other servers deferred",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "user-github",
+      "mcpTool": "merge_pull_request",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "gh repo delete denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh repo delete acme/app --yes"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "gh pr merge --admin denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh pr merge 12 --squash --admin"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "gh pr merge asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh pr merge 12 --squash"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "gh api DELETE asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh api -X DELETE repos/acme/app/git/refs/heads/x"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "gh.exe secret set asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh.exe secret set NPM_TOKEN"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "gh pr list allowed",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh pr list --state open"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "unrelated command skips gh guard",
+    "event": "beforeShell",
+    "input": {
+      "command": "git status"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  }
 ]

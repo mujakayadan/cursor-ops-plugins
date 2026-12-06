@@ -1,6 +1,6 @@
 ---
+trigger: always_on
 description: Secure-by-default coding baseline applied to every change while ops-security is installed.
-alwaysApply: true
 ---
 
 <!-- Generated from templates/_shared/standards/secure-by-default.md by scripts/sync-standards.ts. -->

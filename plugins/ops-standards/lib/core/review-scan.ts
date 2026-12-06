@@ -318,13 +318,13 @@ function scanLines(
 export function scanEdit(
   lens: ScanLensId,
   path: string,
-  edits: { new_string?: string }[],
+  edits: { newString?: string | undefined }[],
   fileText?: string,
 ): ReviewHint[] {
   const seen = new Set<string>();
   const hints: ReviewHint[] = [];
   for (const edit of edits) {
-    const added = edit.new_string ?? "";
+    const added = edit.newString ?? "";
     if (!added.trim()) continue;
     for (const hint of scanLines(lens, path, added.split(/\r?\n/), lineOf(fileText, added))) {
       const key = `${hint.rule}:${hint.line ?? ""}`;

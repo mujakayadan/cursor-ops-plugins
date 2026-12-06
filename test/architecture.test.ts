@@ -324,7 +324,7 @@ describe("platform diagram specs", () => {
 describe("diagram routing rule", () => {
   it("is the same in ops-mermaid and ops-latex", () => {
     const rule = (plugin: string) =>
-      readFileSync(join(PLUGINS_DIR, plugin, "rules", "diagram-routing.mdc"), "utf8");
+      readFileSync(join(PLUGINS_DIR, plugin, "rules", "diagram-routing.md"), "utf8");
     assert.equal(rule("ops-mermaid"), rule("ops-latex"));
   });
 });
