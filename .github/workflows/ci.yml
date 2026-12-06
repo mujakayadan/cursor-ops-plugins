@@ -16,20 +16,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mujakayadan/litemcp
-          ref: a1b806f13e507cb1b93dcc19a71545b7b905fc4 # dev
-          path: .ci-litemcp
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --dir .ci-litemcp install --frozen-lockfile && pnpm --dir .ci-litemcp run build
       - run: pnpm run check
       - run: pnpm test
       - run: pnpm run evals
+      - name: Checkout and build litemcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .ci-litemcp
+          git init .ci-litemcp
+          git -C .ci-litemcp remote add origin https://github.com/mujakayadan/litemcp.git
+          git -C .ci-litemcp fetch --depth 1 origin a1b806f13e507cb1b93dcc19a71545b7b905fc4
+          git -C .ci-litemcp checkout --detach FETCH_HEAD
+          pnpm --dir .ci-litemcp install --frozen-lockfile
+          pnpm --dir .ci-litemcp run build
       - run: pnpm run smoke:compile
 
   templates:
