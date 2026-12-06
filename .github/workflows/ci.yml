@@ -29,10 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf .ci-litemcp
-          git init .ci-litemcp
-          git -C .ci-litemcp remote add origin https://github.com/mujakayadan/litemcp.git
-          git -C .ci-litemcp fetch --depth 1 origin a1b806f13e507cb1b93dcc19a71545b7b905fc4
-          git -C .ci-litemcp checkout --detach FETCH_HEAD
+          git clone --single-branch --branch dev --no-tags https://github.com/mujakayadan/litemcp.git .ci-litemcp
+          git -C .ci-litemcp checkout --detach a1b806f13e507cb1b93dcc19a71545b7b905fc4
           pnpm --dir .ci-litemcp install --frozen-lockfile
           pnpm --dir .ci-litemcp run build
       - run: pnpm run smoke:compile
