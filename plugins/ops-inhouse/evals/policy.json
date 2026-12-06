@@ -12,12 +12,72 @@
     }
   },
   {
+    "name": "thread status read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-read",
+      "mcpTool": "inhouse_thread_status",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "thread wait read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-read",
+      "mcpTool": "inhouse_thread_wait",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "document get read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-read",
+      "mcpTool": "inhouse_document_get",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\",\"docId\":\"doc-123\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
     "name": "write tool asks",
     "event": "beforeMcp",
     "input": {
       "mcpServer": "ops-inhouse-write",
       "mcpTool": "inhouse_upload",
       "toolInput": "{\"path\":\"/tmp/evidence.pdf\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "thread create write tool asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-write",
+      "mcpTool": "inhouse_thread_create",
+      "toolInput": "{\"title\":\"Demand letter\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "thread reply write tool asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-write",
+      "mcpTool": "inhouse_thread_reply",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\",\"message\":\"Facts\"}"
     },
     "expect": {
       "decision": "ask"

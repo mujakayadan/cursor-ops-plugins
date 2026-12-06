@@ -2,6 +2,15 @@
   { "name": "upload rejects relative path", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "relative/doc.pdf" }, "expectError": "must be absolute" },
   { "name": "upload rejects parent traversal", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "/tmp/../etc/passwd" }, "expectError": "must not contain '..'" },
   { "name": "upload rejects unknown arguments", "server": "write", "tool": "inhouse_upload", "arguments": { "path": "/tmp/doc.pdf", "extra": true }, "expectError": "is not allowed" },
+  { "name": "thread create rejects unknown arguments", "server": "write", "tool": "inhouse_thread_create", "arguments": { "title": "Matter A", "extra": true }, "expectError": "is not allowed" },
+  { "name": "thread create rejects empty title", "server": "write", "tool": "inhouse_thread_create", "arguments": { "title": "" }, "expectError": "too short" },
+  { "name": "thread create rejects malformed gptContextId", "server": "write", "tool": "inhouse_thread_create", "arguments": { "gptContextId": "../bad" }, "expectError": "Invalid arguments" },
   { "name": "reply rejects malformed threadId", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "../etc", "message": "hello" }, "expectError": "Invalid arguments" },
-  { "name": "reply rejects empty message", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "message": "" }, "expectError": "too short" }
+  { "name": "reply rejects empty message", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "message": "" }, "expectError": "too short" },
+  { "name": "reply rejects malformed storageIds", "server": "write", "tool": "inhouse_thread_reply", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "message": "hello", "storageIds": ["../bad"] }, "expectError": "Invalid arguments" },
+  { "name": "thread status rejects malformed threadId", "server": "read", "tool": "inhouse_thread_status", "arguments": { "threadId": "../etc" }, "expectError": "Invalid arguments" },
+  { "name": "thread wait rejects timeoutSeconds below 5", "server": "read", "tool": "inhouse_thread_wait", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "timeoutSeconds": 2 }, "expectError": "must be >= 5" },
+  { "name": "thread wait rejects timeoutSeconds above 50", "server": "read", "tool": "inhouse_thread_wait", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "timeoutSeconds": 60 }, "expectError": "must be <= 50" },
+  { "name": "document get rejects malformed docId", "server": "read", "tool": "inhouse_document_get", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "docId": "../secret" }, "expectError": "Invalid arguments" },
+  { "name": "document get rejects version below 1", "server": "read", "tool": "inhouse_document_get", "arguments": { "threadId": "12345678-1234-1234-1234-123456789012", "docId": "doc-123", "version": 0 }, "expectError": "must be >= 1" }
 ]

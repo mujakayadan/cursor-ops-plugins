@@ -1,0 +1,598 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, vi } from "vitest";
+import {
+  buildCreateThreadFrame,
+  createThread,
+  getDocumentText,
+  getThreadStatus,
+  replyToThread,
+  uploadFile,
+  waitForThread,
+} from "../plugins/ops-inhouse/client.ts";
+import { ToolError } from "../plugins/ops-inhouse/lib/core/schema-helpers.ts";
+import inhouse from "../plugins/ops-inhouse/provider.ts";
+
+function makeJwt(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${header}.${body}.sig123`;
+}
+
+function makeEnv(dir: string): { env: NodeJS.ProcessEnv; token: string } {
+  const token = makeJwt({ sub: "user_1", exp: Math.floor(Date.now() / 1000) + 3600 });
+  return {
+    token,
+    env: {
+      OPS_HOME: join(dir, "ops-home"),
+      INHOUSE_ACCESS_TOKEN: token,
+    },
+  };
+}
+
+function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), "inhouse-thread-test-"));
+  return fn(dir).finally(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+describe("buildCreateThreadFrame", () => {
+  it("builds chat/create-thread frame with optional gpt_context_id", () => {
+    assert.deepEqual(buildCreateThreadFrame(undefined, "abc123"), {
+      action: "chat/create-thread",
+      payload: {},
+      trigger_ws_message_id: "abc123",
+    });
+
+    assert.deepEqual(buildCreateThreadFrame("ctx-42", "xyz789"), {
+      action: "chat/create-thread",
+      payload: { gpt_context_id: "ctx-42" },
+      trigger_ws_message_id: "xyz789",
+    });
+  });
+});
+
+describe("createThread", () => {
+  it("creates a thread via WS and updates title via REST when title is provided", async () => {
+    await withTempDir(async (dir) => {
+      const { env, token } = makeEnv(dir);
+      const origWs = globalThis.WebSocket;
+      const origFetch = globalThis.fetch;
+      const sentFrames: unknown[] = [];
+      const wsUrls: string[] = [];
+      const fetchCalls: { url: string; method: string; body: string | null }[] = [];
+
+      class FakeWebSocket {
+        private listeners = new Map<string, ((ev: { data?: string }) => void)[]>();
+        constructor(url: string) {
+          wsUrls.push(url);
+          queueMicrotask(() => this.emit("open", {}));
+        }
+        addEventListener(type: string, cb: (ev: { data?: string }) => void): void {
+          const list = this.listeners.get(type) ?? [];
+          list.push(cb);
+          this.listeners.set(type, list);
+        }
+        send(raw: string): void {
+          const frame = JSON.parse(raw) as { trigger_ws_message_id: string };
+          sentFrames.push(frame);
+          queueMicrotask(() => {
+            this.emit("message", {
+              data: JSON.stringify({
+                action: "chat/thread-created",
+                trigger_ws_message_id: frame.trigger_ws_message_id,
+                payload: { thread_id: "12345678-1234-1234-1234-123456789012" },
+              }),
+            });
+          });
+        }
+        close(): void {}
+        private emit(type: string, ev: { data?: string }): void {
+          for (const cb of this.listeners.get(type) ?? []) cb(ev);
+        }
+      }
+
+      globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        fetchCalls.push({
+          url,
+          method: init?.method ?? "GET",
+          body: typeof init?.body === "string" ? init.body : null,
+        });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      try {
+        const untitled = await createThread(undefined, undefined, env);
+        assert.equal(untitled.threadId, "12345678-1234-1234-1234-123456789012");
+        assert.equal(untitled.title, null);
+        assert.equal(untitled.gptContextId, null);
+        assert.equal(untitled.ackAction, "chat/thread-created");
+        assert.equal(fetchCalls.length, 0);
+        assert.equal(wsUrls[0], `wss://api.inhouse.ai/ws?token=${encodeURIComponent(token)}`);
+
+        const titled = await createThread("  Vendor Demand Letter  ", "ctx_9", env);
+        assert.equal(titled.threadId, "12345678-1234-1234-1234-123456789012");
+        assert.equal(titled.title, "Vendor Demand Letter");
+        assert.equal(titled.gptContextId, "ctx_9");
+        assert.equal(fetchCalls.length, 1);
+        assert.equal(
+          fetchCalls[0]?.url,
+          "https://api.inhouse.ai/api/thread/12345678-1234-1234-1234-123456789012/update-title",
+        );
+        assert.equal(fetchCalls[0]?.method, "POST");
+        assert.equal(fetchCalls[0]?.body, JSON.stringify({ title: "Vendor Demand Letter" }));
+        assert.deepEqual((sentFrames[1] as { payload: unknown }).payload, {
+          gpt_context_id: "ctx_9",
+        });
+      } finally {
+        globalThis.WebSocket = origWs;
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("surfaces chat/thread-not-created, free_thread_limit_reached, and auth remediation", async () => {
+    await withTempDir(async (dir) => {
+      const { env, token } = makeEnv(dir);
+      const origWs = globalThis.WebSocket;
+      let mode: "limit" | "auth" | "close" = "limit";
+
+      class FakeWebSocket {
+        private listeners = new Map<string, ((ev: { data?: string }) => void)[]>();
+        constructor() {
+          queueMicrotask(() => this.emit("open", {}));
+        }
+        addEventListener(type: string, cb: (ev: { data?: string }) => void): void {
+          const list = this.listeners.get(type) ?? [];
+          list.push(cb);
+          this.listeners.set(type, list);
+        }
+        send(raw: string): void {
+          const frame = JSON.parse(raw) as { trigger_ws_message_id: string };
+          queueMicrotask(() => {
+            if (mode === "limit") {
+              this.emit("message", {
+                data: JSON.stringify({
+                  action: "chat/thread-not-created",
+                  trigger_ws_message_id: frame.trigger_ws_message_id,
+                  payload: { reason: "free_thread_limit_reached", message: "Upgrade plan" },
+                }),
+              });
+              return;
+            }
+            if (mode === "auth") {
+              this.emit("message", {
+                data: JSON.stringify({
+                  action: "chat/thread-not-created",
+                  trigger_ws_message_id: frame.trigger_ws_message_id,
+                  payload: { error: "401 Unauthorized: invalid token" },
+                }),
+              });
+              return;
+            }
+            this.emit("close", {});
+          });
+        }
+        close(): void {}
+        private emit(type: string, ev: { data?: string }): void {
+          for (const cb of this.listeners.get(type) ?? []) cb(ev);
+        }
+      }
+
+      globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+
+      try {
+        await assert.rejects(
+          () => createThread(undefined, "../bad", env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("gptContextId"),
+        );
+
+        await assert.rejects(
+          () => createThread("Test", undefined, env),
+          (err: unknown) =>
+            err instanceof ToolError &&
+            err.message.includes("chat/thread-not-created") &&
+            err.message.includes("free_thread_limit_reached"),
+        );
+
+        mode = "auth";
+        await assert.rejects(
+          () => createThread("Test", undefined, env),
+          (err: unknown) =>
+            err instanceof ToolError &&
+            err.message.includes("ops inhouse login") &&
+            !err.message.includes(token),
+        );
+
+        mode = "close";
+        await assert.rejects(
+          () => createThread("Test", undefined, env),
+          (err: unknown) =>
+            err instanceof ToolError && err.message.includes("closed before Inhouse confirmed"),
+        );
+      } finally {
+        globalThis.WebSocket = origWs;
+      }
+    });
+  });
+});
+
+describe("uploadFile attachment status polling", () => {
+  it("polls check-attachment-status when complete returns pending/processing", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const sample = join(dir, "contract.pdf");
+      writeFileSync(sample, "pdf-bytes");
+
+      const origFetch = globalThis.fetch;
+      let checkCount = 0;
+      const urls: string[] = [];
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        urls.push(url);
+        if (url.endsWith("/api/get-presigned-upload-url")) {
+          return new Response(
+            JSON.stringify({ url: "https://s3.example.test/upload", storage_id: "stor-77" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://s3.example.test/upload") {
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith("/api/attachments/stor-77/complete")) {
+          return new Response(JSON.stringify({ upload_confirmed: true, status: "pending" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/stor-77/check-attachment-status")) {
+          checkCount += 1;
+          const status = checkCount === 1 ? "processing" : "ready";
+          return new Response(JSON.stringify({ status }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      vi.useFakeTimers();
+      try {
+        const promise = uploadFile(sample, undefined, env);
+        await vi.advanceTimersByTimeAsync(2500);
+        const result = await promise;
+        assert.deepEqual(result, {
+          storageId: "stor-77",
+          name: "contract.pdf",
+          bytes: 9,
+          status: "ready",
+        });
+        assert.equal(checkCount, 2);
+        assert.ok(urls.includes("https://api.inhouse.ai/api/stor-77/check-attachment-status"));
+      } finally {
+        vi.useRealTimers();
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("fails cleanly on failed attachment status or timeout", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const sample = join(dir, "broken.pdf");
+      writeFileSync(sample, "bad-bytes");
+
+      const origFetch = globalThis.fetch;
+      let mode: "fail-on-poll" | "always-pending" = "fail-on-poll";
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/get-presigned-upload-url")) {
+          return new Response(
+            JSON.stringify({ url: "https://s3.example.test/upload", storage_id: "stor-88" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://s3.example.test/upload") {
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith("/api/attachments/stor-88/complete")) {
+          return new Response(JSON.stringify({ upload_confirmed: true, status: "processing" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/stor-88/check-attachment-status")) {
+          if (mode === "fail-on-poll") {
+            return new Response(JSON.stringify({ status: "failed", error: "unreadable pdf" }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ status: "pending" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      vi.useFakeTimers();
+      try {
+        const failPromise = uploadFile(sample, undefined, env);
+        const failHandled = failPromise.catch((err) => err);
+        await vi.advanceTimersByTimeAsync(1500);
+        const failErr = await failHandled;
+        assert.ok(failErr instanceof ToolError);
+        assert.ok(failErr.message.includes("failed"));
+        assert.ok(failErr.message.includes("unreadable pdf"));
+
+        mode = "always-pending";
+        const timeoutPromise = uploadFile(sample, undefined, env);
+        const timeoutHandled = timeoutPromise.catch((err) => err);
+        await vi.advanceTimersByTimeAsync(21_000);
+        const timeoutErr = await timeoutHandled;
+        assert.ok(timeoutErr instanceof ToolError);
+        assert.ok(timeoutErr.message.includes("still pending"));
+      } finally {
+        vi.useRealTimers();
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+});
+
+describe("getThreadStatus, waitForThread, and getDocumentText", () => {
+  it("reads thread status and rejects malformed threadId", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      let seenUrl = "";
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        seenUrl = typeof input === "string" ? input : input.toString();
+        return new Response(
+          JSON.stringify({
+            thread_id: "12345678-1234-1234-1234-123456789012",
+            ai_processing: true,
+            action: "WAIT",
+            thread_status: "running",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        await assert.rejects(
+          () => getThreadStatus("../bad", env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("threadId"),
+        );
+        assert.equal(seenUrl, "");
+
+        const status = await getThreadStatus("12345678-1234-1234-1234-123456789012", env);
+        assert.deepEqual(status, {
+          threadId: "12345678-1234-1234-1234-123456789012",
+          aiProcessing: true,
+          action: "WAIT",
+          threadStatus: "running",
+        });
+        assert.equal(
+          seenUrl,
+          "https://api.inhouse.ai/api/thread/12345678-1234-1234-1234-123456789012/status",
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("waitForThread polls until ready and fetches messages, handles timeout, and throws on error", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      let statusPollCount = 0;
+      let scenario: "becomes-ready" | "stays-waiting" | "errors" = "becomes-ready";
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith(`/api/thread/${threadId}/status`)) {
+          statusPollCount += 1;
+          if (scenario === "errors") {
+            return new Response(
+              JSON.stringify({
+                thread_id: threadId,
+                ai_processing: false,
+                action: "ERROR",
+                thread_status: "failed",
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (scenario === "stays-waiting" || statusPollCount < 3) {
+            return new Response(
+              JSON.stringify({
+                thread_id: threadId,
+                ai_processing: true,
+                action: "WAIT",
+                thread_status: "processing",
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              thread_id: threadId,
+              ai_processing: false,
+              action: "REPLY",
+              thread_status: "active",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes(`/api/thread/${threadId}/list-messages`)) {
+          return new Response(
+            JSON.stringify({ messages: [{ role: "assistant", content: "Draft ready" }] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      vi.useFakeTimers();
+      try {
+        const readyPromise = waitForThread(threadId, 10, env);
+        await vi.advanceTimersByTimeAsync(5_500);
+        const ready = await readyPromise;
+        assert.equal(ready.completed, true);
+        assert.equal(ready.aiProcessing, false);
+        assert.equal(ready.action, "REPLY");
+        assert.deepEqual(ready.messages, {
+          messages: [{ role: "assistant", content: "Draft ready" }],
+        });
+        assert.equal(statusPollCount, 3);
+
+        // Timeout returns completed: false with hint (clamped down to 5s minimum when 1s passed).
+        scenario = "stays-waiting";
+        statusPollCount = 0;
+        const waitPromise = waitForThread(threadId, 1, env);
+        await vi.advanceTimersByTimeAsync(5_500);
+        const timedOut = await waitPromise;
+        assert.equal(timedOut.completed, false);
+        assert.equal(timedOut.aiProcessing, true);
+        assert.equal(timedOut.action, "WAIT");
+        assert.ok(timedOut.hint?.includes("inhouse_thread_wait"));
+        assert.equal(statusPollCount, 3);
+
+        scenario = "errors";
+        await assert.rejects(
+          () => waitForThread(threadId, 10, env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("failed"),
+        );
+      } finally {
+        vi.useRealTimers();
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("getDocumentText calls /document/get-text with optional ?version= and validates ids", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const urls: string[] = [];
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        urls.push(url);
+        return new Response(JSON.stringify({ doc_id: "doc-9", text: "Letter body" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      try {
+        const threadId = "12345678-1234-1234-1234-123456789012";
+        const latest = await getDocumentText(threadId, "doc-9", undefined, env);
+        assert.deepEqual(latest, { doc_id: "doc-9", text: "Letter body" });
+
+        await getDocumentText(threadId, "doc-9", 2, env);
+        assert.deepEqual(urls, [
+          `https://api.inhouse.ai/api/thread/${threadId}/document/get-text/doc-9`,
+          `https://api.inhouse.ai/api/thread/${threadId}/document/get-text/doc-9?version=2`,
+        ]);
+
+        await assert.rejects(
+          () => getDocumentText(threadId, "../bad", undefined, env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("docId"),
+        );
+        await assert.rejects(
+          () => getDocumentText(threadId, "doc-9", 0, env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("version"),
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+});
+
+describe("replyToThread with shared WS helper", () => {
+  it("falls back to list-messages when WS closes after send without ack", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origWs = globalThis.WebSocket;
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+
+      class FakeWebSocket {
+        private listeners = new Map<string, ((ev: { data?: string }) => void)[]>();
+        constructor() {
+          queueMicrotask(() => this.emit("open", {}));
+        }
+        addEventListener(type: string, cb: (ev: { data?: string }) => void): void {
+          const list = this.listeners.get(type) ?? [];
+          list.push(cb);
+          this.listeners.set(type, list);
+        }
+        send(): void {
+          queueMicrotask(() => this.emit("close", {}));
+        }
+        close(): void {}
+        private emit(type: string, ev: { data?: string }): void {
+          for (const cb of this.listeners.get(type) ?? []) cb(ev);
+        }
+      }
+
+      globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify([{ text: "Confirmed facts packet" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      try {
+        const res = await replyToThread(threadId, "Confirmed facts packet", ["stor-1"], env);
+        assert.equal(res.acknowledged, true);
+        assert.equal(res.ackAction, "list-messages");
+      } finally {
+        globalThis.WebSocket = origWs;
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+});
+
+describe("ops-inhouse provider thread lifecycle registration", () => {
+  it("registers create/status/wait/document tools and documents the full automated pipeline", () => {
+    const byName = new Map(inhouse.tools.map((t) => [t.name, t]));
+    assert.equal(byName.get("inhouse_thread_create")?.tier, "write");
+    assert.equal(byName.get("inhouse_thread_status")?.tier, "read");
+    assert.equal(byName.get("inhouse_thread_wait")?.tier, "read");
+    assert.equal(byName.get("inhouse_document_get")?.tier, "read");
+
+    const create = byName.get("inhouse_thread_create");
+    assert.equal(
+      create?.summarize?.({ title: "Demand letter" }),
+      'create Inhouse thread ("Demand letter")',
+    );
+    assert.equal(create?.summarize?.({}), "create new Inhouse thread");
+
+    const readInst = inhouse.instructions?.read ?? "";
+    const writeInst = inhouse.instructions?.write ?? "";
+    assert.ok(readInst.includes("inhouse_thread_wait"));
+    assert.ok(readInst.includes("inhouse_document_get"));
+    assert.ok(writeInst.includes("inhouse_thread_create"));
+    assert.ok(writeInst.includes("inhouse_thread_wait"));
+    assert.equal(/Creating a brand-new chat may still need/i.test(writeInst), false);
+  });
+});

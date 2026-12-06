@@ -544,7 +544,12 @@ describe("inhouse status", () => {
 
     try {
       const postRes = await uploadFile(sample, undefined, env);
-      assert.deepEqual(postRes, { storageId: "stor-9", name: "evidence.txt", bytes: 16 });
+      assert.deepEqual(postRes, {
+        storageId: "stor-9",
+        name: "evidence.txt",
+        bytes: 16,
+        status: "ready",
+      });
       assert.equal(calls[1]?.method, "POST");
       const uploadBody = calls[1]?.body;
       assert.ok(uploadBody instanceof FormData);
@@ -554,7 +559,12 @@ describe("inhouse status", () => {
       calls.length = 0;
       withFields = false;
       const putRes = await uploadFile(sample, "renamed.txt", env);
-      assert.deepEqual(putRes, { storageId: "stor-9", name: "renamed.txt", bytes: 16 });
+      assert.deepEqual(putRes, {
+        storageId: "stor-9",
+        name: "renamed.txt",
+        bytes: 16,
+        status: "ready",
+      });
       assert.equal(calls[1]?.method, "PUT");
     } finally {
       globalThis.fetch = origFetch;
