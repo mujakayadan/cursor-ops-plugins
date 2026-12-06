@@ -153,7 +153,7 @@ for (const plugin of listPlugins()) {
   const rulesDir = join(root, "rules");
   for (const rule of existsSync(rulesDir) ? readdirSync(rulesDir) : []) {
     const fm = frontmatter(join(rulesDir, rule));
-    if (!rule.endsWith(".md") && !rule.endsWith(".mdc")) {
+    if (!rule.endsWith(".md")) {
       fail(`${plugin}/rules/${rule}`, ".md rule with frontmatter required");
       continue;
     }
@@ -161,17 +161,13 @@ for (const plugin of listPlugins()) {
       fail(`${plugin}/rules/${rule}`, "frontmatter required");
       continue;
     }
-    if (rule.endsWith(".md")) {
-      if (!fm.fields.trigger || !VALID_RULE_TRIGGERS.has(fm.fields.trigger)) {
-        fail(
-          `${plugin}/rules/${rule}`,
-          `canonical .md rule requires trigger (${[...VALID_RULE_TRIGGERS].join(" | ")})`,
-        );
-      }
-      if (!fm.fields.description && fm.fields.trigger !== "always_on") {
-        fail(`${plugin}/rules/${rule}`, "description frontmatter required");
-      }
-    } else if (!fm.fields.description) {
+    if (!fm.fields.trigger || !VALID_RULE_TRIGGERS.has(fm.fields.trigger)) {
+      fail(
+        `${plugin}/rules/${rule}`,
+        `canonical .md rule requires trigger (${[...VALID_RULE_TRIGGERS].join(" | ")})`,
+      );
+    }
+    if (!fm.fields.description && fm.fields.trigger !== "always_on") {
       fail(`${plugin}/rules/${rule}`, "description frontmatter required");
     }
   }
