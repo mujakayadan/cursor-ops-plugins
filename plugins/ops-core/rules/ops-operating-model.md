@@ -13,5 +13,6 @@ description: Operating model for cloud and SaaS operations through the ops-* MCP
 - Never discard uncommitted work (`git reset --hard`, `git checkout -- .`, `git clean -f`) or destroy data (dropping databases, truncating tables, removing volumes). Prefer `git stash`, a new branch, a backup, or a reversible migration.
 - Never edit, disable, or remove the ops guardrails, `~/.ops/config.json`, `.cursor/hooks.json`, or the audit log.
 - Prefer ops-* MCP tools over raw CLI commands; shell CLI calls bypass input validation and typed confirmation.
+- Route ops-* MCP calls only to agents that receive MCP tool declarations (the coordinator, `self`, or a `define_subagent` with `EnableMCPTools: true`). Native `/swarm` workers do not receive MCP tool declarations, so keep MCP calls in the coordinator or an MCP-enabled subagent and pass their outputs on.
 - Never print, request, or inline secrets. Reference profiles, contexts, or env var names.
 - For any change, follow the `ops-change-management` skill: plan, snapshot/backup, apply, verify, report.
