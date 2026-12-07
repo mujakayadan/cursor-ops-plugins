@@ -202,7 +202,7 @@ function summarizeArgs(tool: Tool, args: Record<string, unknown>): string {
 }
 
 export function ownServerPattern(providerId: string): RegExp {
-  return new RegExp(`(^|[^a-z0-9])ops-${providerId}-(read|write)$`, "i");
+  return new RegExp(`(^|[^a-z0-9])ops-${providerId}[-_](read|write)$`, "i");
 }
 
 /** Decision for calls to this provider's own read/write MCP servers; null for any other server. */
@@ -264,7 +264,7 @@ export function decideOwnMcp(
   }
 }
 
-const OWN_SERVER_ANY = /(^|[^a-z0-9])ops-[a-z0-9]+-(read|write)$/i;
+const OWN_SERVER_ANY = /(^|[^a-z0-9])ops-[a-z0-9]+[-_](read|write)$/i;
 
 /** Decision for MCP servers not managed by the ops plugins (official vendor servers, user servers, ...). */
 export function decideThirdPartyMcp(
