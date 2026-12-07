@@ -55,6 +55,47 @@ describe("buildCreateThreadFrame", () => {
   });
 });
 
+function withScriptedWs<T>(
+  respond: (triggerId: string) => unknown,
+  fn: (setRespond: (next: (triggerId: string) => unknown) => void) => Promise<T>,
+  greeting?: string,
+): Promise<T> {
+  const origWs = globalThis.WebSocket;
+  let current = respond;
+
+  class ScriptedWebSocket {
+    private listeners = new Map<string, ((ev: { data?: string }) => void)[]>();
+    constructor() {
+      queueMicrotask(() => {
+        this.emit("open", {});
+        if (greeting !== undefined) this.emit("message", { data: greeting });
+      });
+    }
+    addEventListener(type: string, cb: (ev: { data?: string }) => void): void {
+      const list = this.listeners.get(type) ?? [];
+      list.push(cb);
+      this.listeners.set(type, list);
+    }
+    send(raw: string): void {
+      const frame = JSON.parse(raw) as { trigger_ws_message_id: string };
+      queueMicrotask(() => {
+        this.emit("message", { data: JSON.stringify(current(frame.trigger_ws_message_id)) });
+      });
+    }
+    close(): void {}
+    private emit(type: string, ev: { data?: string }): void {
+      for (const cb of this.listeners.get(type) ?? []) cb(ev);
+    }
+  }
+
+  globalThis.WebSocket = ScriptedWebSocket as unknown as typeof WebSocket;
+  return fn((next) => {
+    current = next;
+  }).finally(() => {
+    globalThis.WebSocket = origWs;
+  });
+}
+
 describe("createThread", () => {
   it("creates a thread via WS and updates title via REST when title is provided", async () => {
     await withTempDir(async (dir) => {
@@ -221,6 +262,61 @@ describe("createThread", () => {
       } finally {
         globalThis.WebSocket = origWs;
       }
+    });
+  });
+
+  it("parses live status_code/payload.type envelopes for thread creation and rejections", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      await withScriptedWs(
+        (triggerId) => ({
+          trigger_ws_message_id: triggerId,
+          status_code: 200,
+          payload: {
+            type: "chat_created",
+            thread_id: "3b96e9ae-f9b0-462e-ac31-9f55e52900fa",
+          },
+        }),
+        async (setRespond) => {
+          const created = await createThread(undefined, undefined, env);
+          assert.equal(created.threadId, "3b96e9ae-f9b0-462e-ac31-9f55e52900fa");
+          assert.equal(created.ackAction, "chat_created");
+
+          setRespond((triggerId) => ({
+            trigger_ws_message_id: triggerId,
+            status_code: 400,
+            payload: {
+              type: "thread_not_created",
+              detail: "Workspace thread quota exceeded",
+            },
+          }));
+          await assert.rejects(
+            () => createThread(undefined, undefined, env),
+            (err: unknown) =>
+              err instanceof ToolError &&
+              err.message.includes("thread_not_created") &&
+              err.message.includes("Workspace thread quota exceeded"),
+          );
+
+          setRespond((triggerId) => ({
+            trigger_ws_message_id: triggerId,
+            status_code: 401,
+            payload: {
+              type: "chat_created",
+              thread_id: "3b96e9ae-f9b0-462e-ac31-9f55e52900fa",
+            },
+            detail: "Expired JWT",
+          }));
+          await assert.rejects(
+            () => createThread(undefined, undefined, env),
+            (err: unknown) =>
+              err instanceof ToolError &&
+              err.message.includes("Expired JWT") &&
+              err.message.includes("ops inhouse login"),
+          );
+        },
+        "Connection successful!",
+      );
     });
   });
 });
@@ -566,6 +662,54 @@ describe("replyToThread with shared WS helper", () => {
         assert.equal(res.ackAction, "list-messages");
       } finally {
         globalThis.WebSocket = origWs;
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("acknowledges payload.type === 'message_added' immediately and surfaces 4xx errors", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      globalThis.fetch = (async () => {
+        throw new Error("REST list-messages fallback should not run after WS ack");
+      }) as typeof fetch;
+
+      try {
+        await withScriptedWs(
+          (triggerId) => ({
+            trigger_ws_message_id: triggerId,
+            status_code: 200,
+            payload: {
+              type: "message_added",
+              thread_id: threadId,
+              new_messages: [],
+            },
+          }),
+          async (setRespond) => {
+            const res = await replyToThread(threadId, "Confirmed facts packet", undefined, env);
+            assert.equal(res.acknowledged, true);
+            assert.equal(res.ackAction, "message_added");
+
+            setRespond((triggerId) => ({
+              trigger_ws_message_id: triggerId,
+              status_code: 403,
+              payload: {
+                type: "message_added",
+                detail: "Thread access denied",
+              },
+            }));
+            await assert.rejects(
+              () => replyToThread(threadId, "Confirmed facts packet", undefined, env),
+              (err: unknown) =>
+                err instanceof ToolError &&
+                err.message.includes("Thread access denied") &&
+                err.message.includes("ops inhouse login"),
+            );
+          },
+        );
+      } finally {
         globalThis.fetch = origFetch;
       }
     });

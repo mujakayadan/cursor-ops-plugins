@@ -476,8 +476,14 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function authErrorSuffix(detail: string, source: Endpoint["source"]): string {
-  return /unauthori|forbidden|401|403|expired|invalid token/i.test(detail)
+function authErrorSuffix(
+  detail: string,
+  source: Endpoint["source"],
+  statusCode?: number | null,
+): string {
+  return statusCode === 401 ||
+    statusCode === 403 ||
+    /unauthori|forbidden|401|403|expired|invalid token/i.test(detail)
     ? `. ${authRemediation(source)}`
     : "";
 }
@@ -881,45 +887,78 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function frameError(data: Record<string, unknown>): string | null {
-  const payload = data.payload;
-  if (!isRecord(payload)) return null;
-  if (typeof payload.error === "string" && payload.error.trim()) return payload.error.trim();
-  if (typeof payload.reason === "string" && payload.reason.trim()) return payload.reason.trim();
-  if (typeof payload.code === "string" && payload.code.trim()) return payload.code.trim();
-  if (
-    typeof payload.message === "string" &&
-    /error|fail|denied|limit|unauthori|forbidden|401|403|expired|invalid/i.test(payload.message)
-  ) {
-    return payload.message.trim();
-  }
-  return null;
+function wsPayloadType(data: Record<string, unknown>): string {
+  return isRecord(data.payload) ? (optionalString(data.payload.type) ?? "") : "";
 }
 
-function createThreadErrorDetail(data: Record<string, unknown>): string | null {
+function wsStatusCode(data: Record<string, unknown>): number | null {
+  return typeof data.status_code === "number" && Number.isFinite(data.status_code)
+    ? data.status_code
+    : null;
+}
+
+function wsFailedStatus(data: Record<string, unknown>): boolean {
+  const code = wsStatusCode(data);
+  return code !== null && code >= 400;
+}
+
+function extractFrameErrors(data: Record<string, unknown>): string[] {
   const payload = isRecord(data.payload) ? data.payload : null;
+  const payloadType = wsPayloadType(data);
+  const failed =
+    wsFailedStatus(data) ||
+    data.action === "chat/thread-not-created" ||
+    payloadType === "thread_not_created" ||
+    payloadType === "error";
+
+  const parts: string[] = [];
+  const pushUnique = (value: string | null | undefined): void => {
+    if (value && !parts.includes(value)) parts.push(value);
+  };
+
+  pushUnique(optionalString(data.error));
+  pushUnique(optionalString(data.detail));
+  const topMsg = optionalString(data.message);
+  if (topMsg && failed) pushUnique(topMsg);
+
   if (payload) {
-    const parts = [
-      optionalString(payload.error),
-      optionalString(payload.reason),
-      optionalString(payload.code),
-    ].filter((v): v is string => Boolean(v));
+    pushUnique(optionalString(payload.error));
+    pushUnique(optionalString(payload.reason));
+    pushUnique(optionalString(payload.code));
+    pushUnique(optionalString(payload.detail));
     const msg = optionalString(payload.message);
     if (
       msg &&
-      !parts.includes(msg) &&
-      (data.action === "chat/thread-not-created" ||
-        /error|fail|denied|limit|unauthori|forbidden|401|403|expired|invalid/i.test(msg))
+      (failed || /error|fail|denied|limit|unauthori|forbidden|401|403|expired|invalid/i.test(msg))
     ) {
-      parts.push(msg);
+      pushUnique(msg);
     }
-    if (parts.length > 0) return parts.join(": ");
   }
-  return data.action === "chat/thread-not-created" ? "chat/thread-not-created" : null;
+
+  if (parts.length === 0 && wsFailedStatus(data)) {
+    const code = wsStatusCode(data);
+    parts.push(payloadType ? `${payloadType} (status ${code})` : `status ${code}`);
+  }
+  return parts;
+}
+
+function frameError(data: Record<string, unknown>): string | null {
+  const parts = extractFrameErrors(data);
+  return parts.length > 0 ? parts.join(": ") : null;
+}
+
+function createThreadErrorDetail(data: Record<string, unknown>): string | null {
+  const parts = extractFrameErrors(data);
+  if (parts.length > 0) return parts.join(": ");
+  const event = optionalString(data.action) ?? wsPayloadType(data);
+  return event === "chat/thread-not-created" || event === "thread_not_created" ? event : null;
 }
 
 interface WsRequestContext<T> {
   action: string;
+  payloadType: string;
+  event: string;
+  failed: boolean;
   trigger: string;
   ep: Endpoint;
   finish: (value: T) => void;
@@ -1001,9 +1040,21 @@ async function sendWsFrame<T>(opts: WsRequestOptions<T>): Promise<T> {
       }
       if (!isRecord(data)) return;
       const action = typeof data.action === "string" ? data.action : "";
+      const payloadType = wsPayloadType(data);
+      const eventName = action || payloadType;
+      const failed = wsFailedStatus(data);
       const msgTrigger =
         typeof data.trigger_ws_message_id === "string" ? data.trigger_ws_message_id : "";
-      opts.onMessage(data, { action, trigger: msgTrigger, ep, finish, fail });
+      opts.onMessage(data, {
+        action,
+        payloadType,
+        event: eventName,
+        failed,
+        trigger: msgTrigger,
+        ep,
+        finish,
+        fail,
+      });
     });
 
     ws.addEventListener("error", () => {
@@ -1058,9 +1109,13 @@ export async function createThread(
     frame,
     timeoutMs: CREATE_THREAD_TIMEOUT_MS,
     timeoutLabel: "thread creation",
-    onMessage: (data, { action, trigger, ep, finish, fail }) => {
+    onMessage: (data, { action, payloadType, event, failed, trigger, ep, finish, fail }) => {
       const matchesTrigger = !trigger || trigger === frame.trigger_ws_message_id;
-      if (action === "chat/thread-created" && matchesTrigger) {
+      const isCreatedAck =
+        (action === "chat/thread-created" || payloadType === "chat_created") &&
+        matchesTrigger &&
+        !failed;
+      if (isCreatedAck) {
         const payload = isRecord(data.payload) ? data.payload : null;
         const rawId =
           payload && typeof payload.thread_id === "string" ? payload.thread_id.trim() : "";
@@ -1069,26 +1124,29 @@ export async function createThread(
           return;
         }
         try {
-          finish({ threadId: requireSafeId(rawId, "threadId"), ackAction: action });
+          finish({ threadId: requireSafeId(rawId, "threadId"), ackAction: event });
         } catch (err) {
           fail(err as Error);
         }
         return;
       }
 
+      const isExplicitRejection =
+        (action === "chat/thread-not-created" || payloadType === "thread_not_created") &&
+        matchesTrigger;
       if (
-        (action === "chat/thread-not-created" && matchesTrigger) ||
+        isExplicitRejection ||
         trigger === frame.trigger_ws_message_id ||
         action === "chat/create-thread"
       ) {
         const detail = createThreadErrorDetail(data);
         if (detail) {
-          const suffix = authErrorSuffix(detail, ep.source);
+          const suffix = authErrorSuffix(detail, ep.source, wsStatusCode(data));
           const prefix =
-            action === "chat/thread-not-created"
-              ? `Inhouse could not create thread (${action})`
+            action === "chat/thread-not-created" || payloadType === "thread_not_created"
+              ? `Inhouse could not create thread (${event})`
               : "Inhouse rejected thread creation";
-          const msg = detail === action ? prefix : `${prefix}: ${detail}`;
+          const msg = detail === event ? prefix : `${prefix}: ${detail}`;
           fail(new ToolError(`${msg}${suffix}`));
         }
       }
@@ -1177,25 +1235,28 @@ export async function replyToThread(
     timeoutLabel: "reply",
     onAfterSendClose: fallbackResult,
     onAfterSendTimeout: fallbackResult,
-    onMessage: (data, { action, trigger, ep, finish, fail }) => {
+    onMessage: (data, { action, payloadType, event, failed, trigger, ep, finish, fail }) => {
       const err = frameError(data);
       if (err && (trigger === frame.trigger_ws_message_id || action === "chat/add-message")) {
-        const suffix = authErrorSuffix(err, ep.source);
+        const suffix = authErrorSuffix(err, ep.source, wsStatusCode(data));
         fail(new ToolError(`Inhouse rejected the reply: ${err}${suffix}`));
         return;
       }
       const acked =
         trigger === frame.trigger_ws_message_id &&
+        !failed &&
         (action === "chat/message-added" ||
           action === "message_added" ||
           action === "new_message" ||
-          action.endsWith("/message-added"));
+          action.endsWith("/message-added") ||
+          payloadType === "message_added" ||
+          payloadType === "new_message");
       if (acked) {
         finish({
           threadId: id,
           triggerId: frame.trigger_ws_message_id,
           acknowledged: true,
-          ackAction: action,
+          ackAction: event,
         });
       }
     },
