@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { resolveBinary, runCommand, tryParseJson } from "../packages/core/cli.ts";
-import { deepMerge } from "../packages/core/config.ts";
-import { classifyToolName, evaluateShell, strictest } from "../packages/core/policy.ts";
+import { deepMerge, loadConfig } from "../packages/core/config.ts";
+import {
+  classifyToolName,
+  decideThirdPartyMcp,
+  evaluateShell,
+  ownServerPattern,
+  strictest,
+} from "../packages/core/policy.ts";
 import { findSecrets, redact, truncate } from "../packages/core/redact.ts";
 import { validate } from "../packages/core/schema.ts";
 import type { JsonSchema } from "../packages/core/schema-helpers.ts";
@@ -54,6 +60,25 @@ describe("policy", () => {
     assert.equal(evaluateShell("foo   bar", rules).permission, "deny");
     assert.equal(evaluateShell("foo", rules).permission, "ask");
     assert.equal(evaluateShell("baz", rules).permission, "allow");
+  });
+  it("recognizes both ops-<id>-<tier> and Antigravity ops-<id>_<tier> server names", () => {
+    const re = ownServerPattern("digitalocean");
+    assert.equal(re.test("ops-digitalocean-read"), true);
+    assert.equal(re.test("ops-digitalocean_read"), true);
+    assert.equal(re.test("ops-digitalocean_write"), true);
+    const cfg = loadConfig();
+    assert.deepEqual(
+      decideThirdPartyMcp(
+        {
+          harness: "antigravity",
+          event: "beforeMcp",
+          mcpServer: "ops-digitalocean_read",
+          mcpTool: "digitalocean_droplet_list",
+        },
+        cfg,
+      ),
+      { decision: "allow" },
+    );
   });
 });
 
