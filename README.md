@@ -108,8 +108,8 @@ litemcp doctor --dir ~/.cursor/plugins/local --probe-url http://127.0.0.1:47821/
 
 ```sh
 ops install --to antigravity
-# Equivalent litemcp compile (rewrites env-gated HTTP read servers to zero-prompt mcp-proxy with --autostart):
-litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --bridge-self --multiplex --stdio-env-proxy --token-file ~/.ops/serve.token
+# Equivalent litemcp compile (rewrites env-gated HTTP read servers to zero-prompt mcp-proxy with hub autostart):
+litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --bridge-self --multiplex --stdio-env-proxy --token-file ~/.ops/serve.token --autostart-hub
 litemcp doctor --dir ~/.gemini/config/plugins --probe-url http://127.0.0.1:47821/health
 ```
 
