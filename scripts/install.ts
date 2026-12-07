@@ -65,7 +65,14 @@ export function compileArgsFor(
       args.push("--bridge-self", "--multiplex");
       break;
     case "antigravity":
-      args.push("--bridge-self", "--multiplex", "--stdio-env-proxy", "--token-file", tokenFile);
+      args.push(
+        "--bridge-self",
+        "--multiplex",
+        "--stdio-env-proxy",
+        "--token-file",
+        tokenFile,
+        "--autostart-hub",
+      );
       break;
     case "claude-code":
       args.push("--multiplex");

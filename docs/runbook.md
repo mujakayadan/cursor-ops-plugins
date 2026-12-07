@@ -18,7 +18,7 @@ Install or refresh compiled bundles locally per target harness using `litemcp`:
 pnpm run ci
 
 # Antigravity (multiplexed hooks + zero-prompt stdio proxy with hub autostart)
-litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --bridge-self --multiplex --stdio-env-proxy --token-file ~/.ops/serve.token
+litemcp compile ~/code/tickit --to antigravity --out ~/.gemini/config/plugins --bridge-self --multiplex --stdio-env-proxy --token-file ~/.ops/serve.token --autostart-hub
 
 # Cursor
 litemcp compile ~/code/tickit --to cursor --out ~/.cursor/plugins/local --bridge-self --multiplex
