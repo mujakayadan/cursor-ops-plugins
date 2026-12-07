@@ -221,4 +221,36 @@ describe("cli shims", () => {
       }
     },
   );
+
+  it.runIf(process.platform === "win32")(
+    "unwraps pnpm link --global shims targeting an absolute TypeScript entry path",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "ops-abs-shim-"));
+      const pathBefore = process.env.PATH;
+      try {
+        const entry = join(dir, "repo", "src", "cli.ts");
+        mkdirSync(join(dir, "repo", "src"), { recursive: true });
+        writeFileSync(entry, "");
+        mkdirSync(join(dir, "bin"), { recursive: true });
+        writeFileSync(
+          join(dir, "bin", "ops-abs-ts-shim.cmd"),
+          [
+            "@SETLOCAL",
+            `@SET "NODE_PATH=${join(dir, "repo", "node_modules")};%NODE_PATH%"`,
+            '@IF EXIST "%~dp0\\node.exe" (',
+            `  "%~dp0\\node.exe"  "${entry}" %*`,
+            ") ELSE (",
+            `  node  "${entry}" %*`,
+            ")",
+          ].join("\r\n"),
+        );
+        process.env.PATH = `${join(dir, "bin")}${delimiter}${pathBefore ?? ""}`;
+        const bin = resolveBinary("ops-abs-ts-shim");
+        assert.equal(bin.prefixArgs[0], entry);
+      } finally {
+        process.env.PATH = pathBefore;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
