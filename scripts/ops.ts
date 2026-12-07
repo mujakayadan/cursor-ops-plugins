@@ -9,6 +9,7 @@ import { makeContext } from "../packages/core/mcp-server.ts";
 import control from "../plugins/ops-control/provider.ts";
 import { inhouseStatus, resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
 import { formatDuration } from "../plugins/ops-inhouse/login.ts";
+import { fsCmd } from "./fs.ts";
 import { REPO_ROOT } from "./lib.ts";
 import {
   ensureServer,
@@ -29,6 +30,8 @@ const USAGE = `ops — manage the tickit plugin suite from the terminal
                           the shared read-tier MCP hub via litemcp serve (foreground by default)
   ops worktree add|list|remove …
                           linked checkouts for concurrent agents (ops worktree --help)
+  ops fs status|refresh [options]
+                          maintain the local SQLite + FTS5 filesystem index (ops fs --help)
   ops inhouse login [options]
                           sign in to Inhouse and store token in ~/.ops/inhouse.token (ops inhouse login --help)
   ops inhouse status [--json]
@@ -49,13 +52,14 @@ const SCRIPTS = {
   uninstall: "install.ts",
 } as const;
 
-type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree" | "inhouse";
+type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree" | "inhouse" | "fs";
 const COMMANDS: readonly string[] = [
   ...Object.keys(SCRIPTS),
   "status",
   "serve",
   "worktree",
   "inhouse",
+  "fs",
 ];
 
 function script(file: string, args: string[]): number {
@@ -254,6 +258,8 @@ async function main(command: Command, args: string[]): Promise<number> {
       return worktree(args);
     case "inhouse":
       return inhouseCmd(args);
+    case "fs":
+      return fsCmd(args);
     case "uninstall":
       return script(SCRIPTS.uninstall, ["--uninstall", ...args]);
     case "setup":
