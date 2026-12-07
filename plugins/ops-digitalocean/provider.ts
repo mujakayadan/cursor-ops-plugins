@@ -1,6 +1,23 @@
 import {
+  type App,
+  compactApp,
+  compactDroplet,
+  type Deployment,
+  type Droplet,
+  type DropletSize,
+  doApi,
+  doPaginate,
+  fetchAppLogsText,
+  type ImageInfo,
+  type KubernetesCluster,
+  listAllDroplets,
+  type RegionInfo,
+  type SshKeyInfo,
+} from "./client.ts";
+import {
   bool,
   int,
+  list,
   obj,
   oneOf,
   PATTERNS,
@@ -14,36 +31,10 @@ import type { JsonObject, Provider, ShellRule, ToolContext } from "./lib/core/ty
 const dropletId = str("Droplet id.", { pattern: PATTERNS.numericId });
 const appId = str("App Platform app id (UUID).", { pattern: PATTERNS.uuid });
 const domain = str("Domain name, e.g. example.com.", { pattern: PATTERNS.hostname });
-
-interface Droplet {
-  id: number;
-  name: string;
-  status: string;
-  region?: { slug?: string };
-  size_slug?: string;
-  networks?: { v4?: { type: string; ip_address: string }[] };
-  tags?: string[];
-  created_at?: string;
-}
-
-interface App {
-  id: string;
-  spec?: { name?: string };
-  live_url?: string;
-  region?: { slug?: string };
-  active_deployment?: JsonObject;
-  in_progress_deployment?: JsonObject;
-  updated_at?: string;
-}
-
-interface Deployment extends JsonObject {
-  progress?: JsonObject;
-}
-
-interface KubernetesCluster extends JsonObject {
-  status?: { state?: string };
-  node_pools?: JsonObject[];
-}
+const slug = (desc: string) => str(desc, { pattern: PATTERNS.slug });
+const sshKeyId = str("SSH key numeric id or MD5 colon fingerprint.", {
+  pattern: "^([0-9]+|([0-9a-fA-F]{2}:){15}[0-9a-fA-F]{2})$",
+});
 
 type DropletArgs = { id: string };
 
@@ -61,38 +52,11 @@ function protectedTagScope(tagsFor: (args: DropletArgs, ctx: ToolContext) => Pro
   };
 }
 
-const first = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? v[0] : v) ?? null;
-
-const dropletTags = async (a: DropletArgs, { cli }: ToolContext) => {
-  const d = first(
-    await cli<Droplet | Droplet[]>(["compute", "droplet", "get", a.id], { parse: "json" }),
-  );
-  return d?.tags ?? [];
+const dropletTags = async (a: DropletArgs, ctx: ToolContext): Promise<string[]> => {
+  const res = await doApi<{ droplet?: Droplet }>("GET", `/v2/droplets/${a.id}`, undefined, ctx);
+  return res.droplet?.tags ?? [];
 };
 const guardProtected = protectedTagScope(dropletTags);
-
-const compactDroplet = (d: Droplet) => ({
-  id: d.id,
-  name: d.name,
-  status: d.status,
-  region: d.region?.slug,
-  size: d.size_slug,
-  publicIp: d.networks?.v4?.find((n) => n.type === "public")?.ip_address,
-  tags: d.tags,
-  created: d.created_at,
-});
-
-const compactApp = (a: App) => ({
-  id: a.id,
-  name: a.spec?.name,
-  liveUrl: a.live_url,
-  region: a.region?.slug,
-  activeDeployment:
-    a.active_deployment && pick(a.active_deployment, ["id", "phase", "cause", "updated_at"]),
-  inProgressDeployment:
-    a.in_progress_deployment && pick(a.in_progress_deployment, ["id", "phase", "cause"]),
-  updated: a.updated_at,
-});
 
 const tools = [
   tool({
@@ -100,27 +64,40 @@ const tools = [
     title: "Account info",
     tier: "read",
     description: "Authenticated DigitalOcean account (email, team, status, limits).",
-    run: async (_a, { cli }) =>
-      first(await cli<JsonObject | JsonObject[]>(["account", "get"], { parse: "json" })),
+    run: async (_a, ctx) => {
+      const res = await doApi<{ account?: JsonObject }>("GET", "/v2/account", undefined, ctx);
+      return res.account ?? res;
+    },
   }),
   tool({
     name: "digitalocean_balance_get",
     title: "Billing balance",
     tier: "read",
     description: "Month-to-date usage and account balance.",
-    run: (_a, { cli }) => cli(["balance", "get"], { parse: "json" }),
+    run: (_a, ctx) => doApi<JsonObject>("GET", "/v2/customers/my/balance", undefined, ctx),
   }),
   tool({
     name: "digitalocean_droplet_list",
     title: "List droplets",
     tier: "read",
-    description: "Droplets with status, region, size, public IP and tags.",
-    input: obj({ tag: str("Only droplets with this tag.", { pattern: PATTERNS.slug }) }),
-    run: async (a, { cli }) => {
-      const args = ["compute", "droplet", "list"];
-      if (a.tag) args.push("--tag-name", a.tag);
-      return ((await cli<Droplet[] | null>(args, { parse: "json" })) ?? []).map(compactDroplet);
-    },
+    description:
+      "Droplets (including GPU droplets when type is 'all' or 'gpus') with status, region, size, public IP and tags.",
+    input: obj({
+      tag: slug("Only droplets with this tag."),
+      type: oneOf(
+        ["all", "droplets", "gpus"],
+        "Filter regular droplets, GPU droplets, or both.",
+        "all",
+      ),
+    }),
+    run: (a, ctx) =>
+      listAllDroplets(
+        {
+          type: a.type,
+          ...(a.tag ? { tag: a.tag } : {}),
+        },
+        ctx,
+      ),
   }),
   tool({
     name: "digitalocean_droplet_get",
@@ -128,20 +105,131 @@ const tools = [
     tier: "read",
     description: "Full details for one droplet.",
     input: obj({ id: dropletId }, ["id"]),
-    run: async (a, { cli }) =>
-      first(
-        await cli<JsonObject | JsonObject[]>(["compute", "droplet", "get", a.id], {
-          parse: "json",
-        }),
-      ),
+    run: async (a, ctx) => {
+      const res = await doApi<{ droplet?: JsonObject }>(
+        "GET",
+        `/v2/droplets/${a.id}`,
+        undefined,
+        ctx,
+      );
+      return res.droplet ?? res;
+    },
+  }),
+  tool({
+    name: "digitalocean_size_list",
+    title: "List droplet sizes",
+    tier: "read",
+    description:
+      "Droplet sizes with vCPU, memory, disk, hourly price, available regions, and GPU info.",
+    input: obj({
+      gpusOnly: bool("Only return GPU-enabled sizes.", false),
+      availableOnly: bool("Only return sizes marked available.", true),
+    }),
+    run: async (a, ctx) => {
+      const qs = new URLSearchParams({ per_page: "200" });
+      if (a.gpusOnly) qs.set("gpu_minimum", "1");
+      const sizes = await doPaginate<DropletSize>(`/v2/sizes?${qs.toString()}`, "sizes", ctx);
+      return sizes
+        .filter((s) => !a.availableOnly || s.available !== false)
+        .map((s) => ({
+          slug: s.slug,
+          available: s.available,
+          regions: s.regions ?? [],
+          vcpus: s.vcpus,
+          memoryMb: s.memory,
+          diskGb: s.disk,
+          priceHourly: s.price_hourly,
+          priceMonthly: s.price_monthly,
+          description: s.description,
+          ...(s.gpu_info ? { gpuInfo: s.gpu_info } : {}),
+        }));
+    },
+  }),
+  tool({
+    name: "digitalocean_region_list",
+    title: "List regions",
+    tier: "read",
+    description:
+      "DigitalOcean regions with availability, features, and GPU size slugs (optionally filter by size slug).",
+    input: obj({
+      size: slug("Only regions advertising this size slug."),
+      availableOnly: bool("Only return available regions.", true),
+    }),
+    run: async (a, ctx) => {
+      const regions = await doPaginate<RegionInfo>("/v2/regions?per_page=200", "regions", ctx);
+      return regions
+        .filter(
+          (r) =>
+            (!a.availableOnly || r.available !== false) && (!a.size || r.sizes?.includes(a.size)),
+        )
+        .map((r) => ({
+          slug: r.slug,
+          name: r.name,
+          available: r.available,
+          features: r.features ?? [],
+          gpuSizes: (r.sizes ?? []).filter((s) => s.startsWith("gpu-")),
+        }));
+    },
+  }),
+  tool({
+    name: "digitalocean_image_list",
+    title: "List images",
+    tier: "read",
+    description: "OS distribution, marketplace application, or user snapshot/custom images.",
+    input: obj({
+      type: oneOf(["distribution", "application", "user"], "Image category.", "distribution"),
+      query: str("Case-insensitive substring filter on slug, name, or distribution.", {
+        minLength: 1,
+        maxLength: 80,
+      }),
+    }),
+    run: async (a, ctx) => {
+      const path =
+        a.type === "user"
+          ? "/v2/images?private=true&per_page=100"
+          : `/v2/images?type=${a.type}&per_page=100`;
+      const images = await doPaginate<ImageInfo>(path, "images", ctx);
+      const needle = a.query?.toLowerCase();
+      return images
+        .filter((img) => {
+          if (!needle) return true;
+          return [img.slug, img.name, img.distribution].some(
+            (v) => typeof v === "string" && v.toLowerCase().includes(needle),
+          );
+        })
+        .map((img) => ({
+          id: img.id,
+          slug: img.slug ?? null,
+          name: img.name,
+          distribution: img.distribution,
+          regions: img.regions ?? [],
+          status: img.status,
+        }));
+    },
+  }),
+  tool({
+    name: "digitalocean_ssh_key_list",
+    title: "List SSH keys",
+    tier: "read",
+    description: "SSH keys registered on the DigitalOcean account (for droplet provisioning).",
+    run: async (_a, ctx) => {
+      const keys = await doPaginate<SshKeyInfo>("/v2/account/keys?per_page=200", "ssh_keys", ctx);
+      return keys.map((k) => ({
+        id: k.id,
+        name: k.name,
+        fingerprint: k.fingerprint,
+      }));
+    },
   }),
   tool({
     name: "digitalocean_app_list",
     title: "List apps",
     tier: "read",
     description: "App Platform apps with live URL and active/in-progress deployment phase.",
-    run: async (_a, { cli }) =>
-      ((await cli<App[] | null>(["apps", "list"], { parse: "json" })) ?? []).map(compactApp),
+    run: async (_a, ctx) => {
+      const apps = await doPaginate<App>("/v2/apps?per_page=100", "apps", ctx);
+      return apps.map(compactApp);
+    },
   }),
   tool({
     name: "digitalocean_app_get",
@@ -149,8 +237,10 @@ const tools = [
     tier: "read",
     description: "Full App Platform app including spec (env values are redacted by the server).",
     input: obj({ appId }, ["appId"]),
-    run: async (a, { cli }) =>
-      first(await cli<JsonObject | JsonObject[]>(["apps", "get", a.appId], { parse: "json" })),
+    run: async (a, ctx) => {
+      const res = await doApi<{ app?: JsonObject }>("GET", `/v2/apps/${a.appId}`, undefined, ctx);
+      return res.app ?? res;
+    },
   }),
   tool({
     name: "digitalocean_app_deployments",
@@ -161,17 +251,18 @@ const tools = [
       { appId, limit: int("Maximum deployments.", { minimum: 1, maximum: 50, default: 10 }) },
       ["appId"],
     ),
-    run: async (a, { cli }) =>
-      (
-        (await cli<Deployment[] | null>(["apps", "list-deployments", a.appId], {
-          parse: "json",
-        })) ?? []
-      )
-        .slice(0, a.limit)
-        .map((d) => ({
-          ...pick(d, ["id", "phase", "cause", "created_at", "updated_at"]),
-          progress: d.progress && pick(d.progress, ["success_steps", "error_steps", "total_steps"]),
-        })),
+    run: async (a, ctx) => {
+      const res = await doApi<{ deployments?: Deployment[] }>(
+        "GET",
+        `/v2/apps/${a.appId}/deployments?per_page=${a.limit}`,
+        undefined,
+        ctx,
+      );
+      return (res.deployments ?? []).slice(0, a.limit).map((d) => ({
+        ...pick(d, ["id", "phase", "cause", "created_at", "updated_at"]),
+        progress: d.progress && pick(d.progress, ["success_steps", "error_steps", "total_steps"]),
+      }));
+    },
   }),
   tool({
     name: "digitalocean_app_logs",
@@ -181,18 +272,22 @@ const tools = [
     input: obj(
       {
         appId,
-        component: str("Component name (omit for all).", { pattern: PATTERNS.slug }),
+        component: slug("Component name (omit for all)."),
         type: oneOf(["build", "deploy", "run"], "Log type.", "run"),
         tail: int("Number of lines.", { minimum: 1, maximum: 2000, default: 200 }),
       },
       ["appId"],
     ),
-    run: (a, { cli }) => {
-      const args = ["apps", "logs", a.appId];
-      if (a.component) args.push(a.component);
-      args.push("--type", a.type, "--tail", String(a.tail));
-      return cli(args, { parse: "text", withBaseArgs: false });
-    },
+    run: (a, ctx) =>
+      fetchAppLogsText(
+        a.appId,
+        {
+          type: a.type,
+          tail: a.tail,
+          ...(a.component ? { component: a.component } : {}),
+        },
+        ctx,
+      ),
   }),
   tool({
     name: "digitalocean_database_list",
@@ -200,8 +295,9 @@ const tools = [
     tier: "read",
     description:
       "Managed database clusters (engine, version, status, size). Connection secrets are stripped.",
-    run: async (_a, { cli }) =>
-      ((await cli<JsonObject[] | null>(["databases", "list"], { parse: "json" })) ?? []).map((d) =>
+    run: async (_a, ctx) => {
+      const dbs = await doPaginate<JsonObject>("/v2/databases?per_page=100", "databases", ctx);
+      return dbs.map((d) =>
         pick(d, [
           "id",
           "name",
@@ -214,25 +310,28 @@ const tools = [
           "created_at",
           "tags",
         ]),
-      ),
+      );
+    },
   }),
   tool({
     name: "digitalocean_kubernetes_list",
     title: "List Kubernetes clusters",
     tier: "read",
     description: "DOKS clusters with version, status and node pools.",
-    run: async (_a, { cli }) =>
-      (
-        (await cli<KubernetesCluster[] | null>(["kubernetes", "cluster", "list"], {
-          parse: "json",
-        })) ?? []
-      ).map((c) => ({
+    run: async (_a, ctx) => {
+      const clusters = await doPaginate<KubernetesCluster>(
+        "/v2/kubernetes/clusters?per_page=100",
+        "kubernetes_clusters",
+        ctx,
+      );
+      return clusters.map((c) => ({
         ...pick(c, ["id", "name", "region", "version", "created_at"]),
         status: c.status?.state,
         nodePools: c.node_pools?.map((p) =>
           pick(p, ["name", "size", "count", "auto_scale", "min_nodes", "max_nodes"]),
         ),
-      })),
+      }));
+    },
   }),
   tool({
     name: "digitalocean_domain_records",
@@ -240,7 +339,12 @@ const tools = [
     tier: "read",
     description: "DNS records for a domain.",
     input: obj({ domain }, ["domain"]),
-    run: (a, { cli }) => cli(["compute", "domain", "records", "list", a.domain], { parse: "json" }),
+    run: (a, ctx) =>
+      doPaginate<JsonObject>(
+        `/v2/domains/${encodeURIComponent(a.domain)}/records?per_page=200`,
+        "domain_records",
+        ctx,
+      ),
   }),
 
   tool({
@@ -256,25 +360,80 @@ const tools = [
       ["appId"],
     ),
     summarize: (a) => `app ${a.appId}${a.forceRebuild ? " (force rebuild)" : ""}`,
-    run: (a, { cli }) =>
-      cli(["apps", "create-deployment", a.appId, ...(a.forceRebuild ? ["--force-rebuild"] : [])], {
-        parse: "json",
-      }),
+    run: (a, ctx) =>
+      doApi<JsonObject>(
+        "POST",
+        `/v2/apps/${a.appId}/deployments`,
+        { force_build: a.forceRebuild },
+        ctx,
+      ),
+  }),
+  tool({
+    name: "digitalocean_droplet_create",
+    title: "Create droplet",
+    tier: "write",
+    description:
+      "Create a regular or GPU Droplet. Confirm exact name, region, size, image, SSH keys, and hourly price with the user first (GPU Droplets keep billing when powered off).",
+    input: obj(
+      {
+        name: str("Droplet hostname.", { pattern: PATTERNS.hostname }),
+        region: slug("Region slug (e.g. nyc2, atl1)."),
+        size: slug("Size slug (e.g. gpu-l40sx1-48gb, gpu-h100x1-80gb, s-2vcpu-4gb)."),
+        image: str("Image slug or numeric image id (e.g. ubuntu-24-04-x64).", {
+          pattern: "^[A-Za-z0-9._-]{1,128}$",
+        }),
+        sshKeys: list(sshKeyId, "SSH key ids or fingerprints from digitalocean_ssh_key_list.", {
+          maxItems: 20,
+        }),
+        tags: list(slug("Tag name."), "Optional tags.", { maxItems: 20 }),
+        backups: bool("Enable automated backups.", false),
+        monitoring: bool("Install DigitalOcean monitoring agent.", true),
+        vpcUuid: str("Optional VPC UUID.", { pattern: PATTERNS.uuid }),
+        userData: str("Optional cloud-init user_data script.", { minLength: 1, maxLength: 65536 }),
+      },
+      ["name", "region", "size", "image"],
+    ),
+    summarize: (a) => `create droplet ${a.name} (${a.size} in ${a.region}, image ${a.image})`,
+    run: async (a, ctx) => {
+      const payload: Record<string, unknown> = {
+        name: a.name,
+        region: a.region,
+        size: a.size,
+        image: /^\d+$/.test(a.image) ? Number(a.image) : a.image,
+        backups: a.backups,
+        monitoring: a.monitoring,
+      };
+      if (a.sshKeys?.length) payload.ssh_keys = a.sshKeys;
+      if (a.tags?.length) payload.tags = a.tags;
+      if (a.vpcUuid) payload.vpc_uuid = a.vpcUuid;
+      if (a.userData) payload.user_data = a.userData;
+
+      const res = await doApi<{ droplet?: Droplet; links?: JsonObject }>(
+        "POST",
+        "/v2/droplets",
+        payload,
+        ctx,
+      );
+      return {
+        droplet: res.droplet ? compactDroplet(res.droplet) : undefined,
+        ...(res.links ? { links: res.links } : {}),
+      };
+    },
   }),
   tool({
     name: "digitalocean_droplet_snapshot",
     title: "Snapshot droplet",
     tier: "write",
     description: "Take a snapshot of a droplet (safe pre-change backup).",
-    input: obj({ id: dropletId, name: str("Snapshot name.", { pattern: PATTERNS.slug }) }, [
-      "id",
-      "name",
-    ]),
+    input: obj({ id: dropletId, name: slug("Snapshot name.") }, ["id", "name"]),
     summarize: (a) => `droplet ${a.id} → snapshot "${a.name}"`,
-    run: (a, { cli }) =>
-      cli(["compute", "droplet-action", "snapshot", a.id, "--snapshot-name", a.name], {
-        parse: "json",
-      }),
+    run: (a, ctx) =>
+      doApi<JsonObject>(
+        "POST",
+        `/v2/droplets/${a.id}/actions`,
+        { type: "snapshot", name: a.name },
+        ctx,
+      ),
   }),
   tool({
     name: "digitalocean_domain_record_create",
@@ -292,23 +451,12 @@ const tools = [
       ["domain", "type", "name", "data"],
     ),
     summarize: (a) => `${a.type} ${a.name}.${a.domain} → ${a.data} (ttl ${a.ttl})`,
-    run: (a, { cli }) =>
-      cli(
-        [
-          "compute",
-          "domain",
-          "records",
-          "create",
-          a.domain,
-          "--record-type",
-          a.type,
-          "--record-name",
-          a.name,
-          `--record-data=${a.data}`,
-          "--record-ttl",
-          String(a.ttl),
-        ],
-        { parse: "json" },
+    run: (a, ctx) =>
+      doApi<JsonObject>(
+        "POST",
+        `/v2/domains/${encodeURIComponent(a.domain)}/records`,
+        { type: a.type, name: a.name, data: a.data, ttl: a.ttl },
+        ctx,
       ),
   }),
 
@@ -323,7 +471,7 @@ const tools = [
     summarize: (a) => `reboot droplet ${a.id}`,
     run: async (a, ctx) => {
       await guardProtected(a, ctx);
-      return ctx.cli(["compute", "droplet-action", "reboot", a.id], { parse: "json" });
+      return doApi<JsonObject>("POST", `/v2/droplets/${a.id}/actions`, { type: "reboot" }, ctx);
     },
   }),
   tool({
@@ -337,7 +485,22 @@ const tools = [
     summarize: (a) => `power off droplet ${a.id}`,
     run: async (a, ctx) => {
       await guardProtected(a, ctx);
-      return ctx.cli(["compute", "droplet-action", "power-off", a.id], { parse: "json" });
+      return doApi<JsonObject>("POST", `/v2/droplets/${a.id}/actions`, { type: "power_off" }, ctx);
+    },
+  }),
+  tool({
+    name: "digitalocean_droplet_delete",
+    title: "Destroy droplet",
+    tier: "privileged",
+    description: "Permanently destroy a droplet and stop billing (required to stop GPU billing).",
+    input: obj({ id: dropletId }, ["id"]),
+    confirmHint: '"destroy:<droplet id>"',
+    confirm: (a) => `destroy:${a.id}`,
+    summarize: (a) => `destroy droplet ${a.id}`,
+    run: async (a, ctx) => {
+      await guardProtected(a, ctx);
+      await doApi<void>("DELETE", `/v2/droplets/${a.id}`, undefined, ctx);
+      return { deleted: true, id: a.id };
     },
   }),
   tool({
@@ -352,10 +515,15 @@ const tools = [
     confirmHint: '"<domain>/<record id>"',
     confirm: (a) => `${a.domain}/${a.recordId}`,
     summarize: (a) => `delete record ${a.recordId} on ${a.domain}`,
-    run: (a, { cli }) =>
-      cli(["compute", "domain", "records", "delete", a.domain, a.recordId, "--force"], {
-        parse: "text",
-      }),
+    run: async (a, ctx) => {
+      await doApi<void>(
+        "DELETE",
+        `/v2/domains/${encodeURIComponent(a.domain)}/records/${a.recordId}`,
+        undefined,
+        ctx,
+      );
+      return { deleted: true, domain: a.domain, recordId: a.recordId };
+    },
   }),
 ];
 
@@ -420,29 +588,19 @@ const shellRules: ShellRule[] = [
 const provider: Provider = {
   id: "digitalocean",
   displayName: "DigitalOcean",
-  version: "1.0.0",
-  bin: "doctl",
-  setup: [
-    {
-      bin: "doctl",
-      winget: "DigitalOcean.Doctl",
-      brew: "doctl",
-      docs: "https://docs.digitalocean.com/reference/doctl/how-to/install/",
-    },
-  ],
+  version: "1.1.0",
+  bin: "node",
   onboarding: {
     whoami: "digitalocean_account_get",
     signIn: {
       command: "doctl auth init",
-      note: "paste an API token created at https://cloud.digitalocean.com/account/api/tokens",
+      note: "creates doctl config.yaml, or set DIGITALOCEAN_ACCESS_TOKEN / ~/.ops/digitalocean.token from https://cloud.digitalocean.com/account/api/tokens",
     },
   },
-  baseArgs: ["--output", "json"],
-  baseEnv: { NO_COLOR: "1" },
   instructions: {
-    read: "Read-only DigitalOcean access (droplets, App Platform, databases, DOKS, DNS, billing).",
+    read: "Read-only DigitalOcean access via REST API v2 (droplets including GPU droplets, sizes, regions, images, SSH keys, App Platform, databases, DOKS, DNS, billing).",
     write:
-      "DigitalOcean write access. Every call requires user approval; privileged tools require typed confirmation.",
+      "DigitalOcean write access via REST API v2 (droplet create/snapshot, App Platform redeploy, DNS records). Every call requires user approval; privileged tools (reboot, power-off, destroy, DNS delete) require typed confirmation.",
   },
   tools,
   shellRules,

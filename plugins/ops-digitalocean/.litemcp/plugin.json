@@ -2,7 +2,7 @@
   "name": "ops-digitalocean",
   "displayName": "Ops: DigitalOcean",
   "version": "1.13.0",
-  "description": "DigitalOcean operations (droplets, App Platform, databases, DOKS, DNS) with separate read and write MCP servers and doctl guardrails.",
+  "description": "DigitalOcean operations via REST API v2 (regular and GPU droplets, sizes, regions, images, SSH keys, App Platform, databases, DOKS, DNS) with separate read and write MCP servers and guardrails.",
   "author": {
     "name": "Muja Kayadan"
   },

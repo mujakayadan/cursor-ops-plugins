@@ -1,8 +1,10 @@
 [
   { "tool": "digitalocean_droplet_reboot", "arguments": { "id": "123" } },
   { "tool": "digitalocean_droplet_power_off", "arguments": { "id": "123" } },
+  { "tool": "digitalocean_droplet_delete", "arguments": { "id": "123" } },
   { "tool": "digitalocean_domain_record_delete", "arguments": { "domain": "example.com", "recordId": "1" } },
   { "name": "flag injection in id rejected", "tool": "digitalocean_droplet_get", "server": "read", "arguments": { "id": "--force" }, "expectError": "Invalid arguments" },
+  { "name": "droplet create rejects bad hostname", "tool": "digitalocean_droplet_create", "server": "write", "arguments": { "name": "bad host!", "region": "nyc2", "size": "gpu-h100x1-80gb", "image": "ubuntu-24-04-x64" }, "expectError": "has an invalid format" },
   { "name": "write tool rejects unknown arguments", "tool": "digitalocean_app_redeploy", "server": "write", "arguments": { "appId": "12345678-1234-1234-1234-123456789012", "extra": true }, "expectError": "is not allowed" },
   { "name": "dns record rejects unsupported type", "tool": "digitalocean_domain_record_create", "server": "write", "arguments": { "domain": "example.com", "type": "ANY", "name": "@", "data": "1.2.3.4" }, "expectError": "must be one of" }
 ]
