@@ -9,7 +9,7 @@ import { resolveBinary } from "../packages/core/cli.ts";
 import { opsHome } from "../packages/core/config.ts";
 import { SERVE_TOKEN_ENV, serveTokenPath } from "../packages/core/suite.ts";
 import { REPO_ROOT } from "./lib.ts";
-import { stopServer } from "./serve-client.ts";
+import { hubListenerPid, stopServer } from "./serve-client.ts";
 
 export type HarnessTarget =
   | "cursor"
@@ -262,6 +262,9 @@ if ([Environment]::GetEnvironmentVariable('${SERVE_TOKEN_ENV}', 'User') -ne $tok
         process.exitCode = res.status ?? 1;
         return;
       }
+    }
+    if ((await hubListenerPid(300)).listening && (await stopServer())) {
+      console.log("stopped the running read hub so the next MCP call starts an updated one");
     }
   } else {
     console.log(
