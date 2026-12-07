@@ -626,7 +626,7 @@ export async function enrichBatch<T = Record<string, unknown>>(
     const itemBackend: EnrichBackendKind = raw ? activeBackendKind : "none";
     const data = redactDeep(raw ?? heuristic(entry.item));
 
-    if (!opts.noCache) {
+    if (!opts.noCache && (itemBackend !== "none" || backend.kind === "none")) {
       writeCacheEntry(cacheDir, {
         schemaKey,
         contentHash: entry.contentHash,
