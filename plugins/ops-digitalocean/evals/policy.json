@@ -99,5 +99,44 @@
     "expect": {
       "decision": "allow"
     }
+  },
+  {
+    "name": "droplet create asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-digitalocean-write",
+      "mcpTool": "digitalocean_droplet_create",
+      "toolInput": "{\"name\":\"gpu-run\",\"region\":\"nyc2\",\"size\":\"gpu-h100x1-80gb\",\"image\":\"ubuntu-24-04-x64\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "droplet delete denied by default",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-digitalocean-write",
+      "mcpTool": "digitalocean_droplet_delete",
+      "toolInput": "{\"id\":\"123\"}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "droplet delete asks when privileged enabled",
+    "event": "beforeMcp",
+    "env": {
+      "OPS_ALLOW_PRIVILEGED": "1"
+    },
+    "input": {
+      "mcpServer": "ops-digitalocean-write",
+      "mcpTool": "digitalocean_droplet_delete",
+      "toolInput": "{\"id\":\"123\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]
