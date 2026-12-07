@@ -113,6 +113,7 @@ describe("suite install and canonical discovery", () => {
       "--stdio-env-proxy",
       "--token-file",
       tokenFile,
+      "--autostart-hub",
     ]);
     assert.deepEqual(compileArgsFor("cursor", "/suite", "/out/cur", tokenFile), [
       "compile",
