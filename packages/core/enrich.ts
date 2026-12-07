@@ -69,7 +69,7 @@ export interface EnrichBatchOptions {
   resolveBin?: (kind: "cursor-agent" | "agy") => string | null;
 }
 
-const DEFAULT_CURSOR_MODEL = "grok-4.7";
+const DEFAULT_CURSOR_MODEL = "auto";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const IS_WINDOWS = process.platform === "win32";
 
@@ -306,12 +306,7 @@ function buildBatchSchema(itemSchema: Record<string, unknown>): Record<string, u
 }
 
 function buildPrompt(items: EnrichItem[], batchSchema: Record<string, unknown>): string {
-  return [
-    "Enrich each item below according to the JSON schema.",
-    "Respond ONLY with valid JSON matching the schema (no markdown fences, no commentary).",
-    `Schema:\n${JSON.stringify(batchSchema)}`,
-    `Items:\n${JSON.stringify(items)}`,
-  ].join("\n\n");
+  return `Enrich each item below according to the JSON schema. Respond ONLY with valid JSON matching the schema (no markdown fences, no commentary). Schema: ${JSON.stringify(batchSchema)} Items: ${JSON.stringify(items)}`;
 }
 
 function stripJsonFences(text: string): string {
@@ -404,10 +399,14 @@ export function createCursorAgentBackend(
       const model = opts.model || process.env.OPS_ENRICH_MODEL || DEFAULT_CURSOR_MODEL;
       const batchSchema = buildBatchSchema(jsonSchema);
       const prompt = buildPrompt(items, batchSchema);
-      const res = await runCli(bin, ["-p", "--model", model, "--output-format", "json"], {
-        input: prompt,
-        timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      });
+      const res = await runCli(
+        bin,
+        ["-p", "--trust", "--model", model, "--output-format", "json", prompt],
+        {
+          input: "",
+          timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        },
+      );
       if (res.timedOut || res.code !== 0) {
         throw new Error(
           res.timedOut

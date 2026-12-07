@@ -72,7 +72,7 @@ describe("packages/core/enrich", () => {
     assert.equal(envNone.kind, "none");
   });
 
-  it("invokes cursor-agent with exact flags and default grok-4.7 model", async () => {
+  it("invokes cursor-agent with exact flags and default auto model", async () => {
     const calls: { command: string; args: string[]; input: string }[] = [];
     const runCli: CliRunner = async (command, args, opts) => {
       calls.push({ command, args, input: opts.input });
@@ -112,7 +112,15 @@ describe("packages/core/enrich", () => {
     assert.equal(res.backend, "cursor-agent");
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.command, "C:\\agent.cmd");
-    assert.deepEqual(calls[0]?.args, ["-p", "--model", "grok-4.7", "--output-format", "json"]);
+    assert.deepEqual(calls[0]?.args.slice(0, 6), [
+      "-p",
+      "--trust",
+      "--model",
+      "auto",
+      "--output-format",
+      "json",
+    ]);
+    assert.ok(calls[0]?.args[6]?.includes("proj-a"));
     assert.equal(res.results[0]?.cached, false);
     assert.equal(res.results[0]?.backend, "cursor-agent");
     assert.equal(res.results[0]?.data.summary, "TypeScript API server");
@@ -158,9 +166,9 @@ describe("packages/core/enrich", () => {
 
   it("caches results by (contentHash, schemaVersion) and only runs uncached items", async () => {
     let invocations = 0;
-    const runCli: CliRunner = async (_cmd, _args, opts) => {
+    const runCli: CliRunner = async (_cmd, args, opts) => {
       invocations++;
-      const hasB = opts.input.includes("item-b");
+      const hasB = (opts.input || args.at(-1) || "").includes("item-b");
       return {
         code: 0,
         timedOut: false,
