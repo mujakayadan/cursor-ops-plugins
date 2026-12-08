@@ -236,12 +236,12 @@ function tokenizeArgs(segment: string): string[] {
   return tokens;
 }
 
-function lookupEnv(name: string): string | undefined {
-  const direct = process.env[name];
-  if (direct) return direct;
+function lookupEnv(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const direct = env[name];
+  if (direct?.trim()) return direct;
   const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key.toUpperCase() === upper && value) return value;
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value?.trim()) return value;
   }
   return undefined;
 }
@@ -632,6 +632,38 @@ export const FILESYSTEM_RULES: ShellRule[] = [
   },
 ];
 
+export interface WinSandboxContext {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}
+
+const REMOTE_HTTPS_URL = String.raw`https:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#"'\s;&|]|$))[^\s"';&|]+`;
+const WIN_SCHANNEL_TOOL = String.raw`(?:^|[;&|(\x60"'\s{}])(?:(?:[A-Za-z]:[\\/][^;&|]*[\\/])?curl\.exe|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)(?=\s|["')]|;|&|\||$)`;
+const WIN_SCHANNEL_HTTPS_RE = re(
+  `${WIN_SCHANNEL_TOOL}(?!${A}\\s(?:--insecure|-SkipCertificateCheck)(?=\\s|$|;|&|\\||"|'|:\\$?true\\b))${A}(?:\\s|--?[A-Za-z0-9_-]+=)['"]?${REMOTE_HTTPS_URL}`,
+);
+
+/** True when running on Windows inside a proxy sandbox that sets proxy and CA bundle env vars. */
+export function isWinSandboxSchannelEnv(ctx: WinSandboxContext = {}): boolean {
+  if ((ctx.platform ?? process.platform) !== "win32") return false;
+  const env = ctx.env ?? process.env;
+  const hasProxy = Boolean(lookupEnv("https_proxy", env) || lookupEnv("http_proxy", env));
+  const hasCaBundle = Boolean(lookupEnv("SSL_CERT_FILE", env) || lookupEnv("CURL_CA_BUNDLE", env));
+  return hasProxy && hasCaBundle;
+}
+
+/** Builds the Windows Schannel HTTPS sandbox guardrail with an optional platform/env context for testing. */
+export function winSandboxSchannelRule(ctx?: WinSandboxContext): ShellRule {
+  return {
+    id: "win-sandbox-schannel-https",
+    decision: "ask",
+    re: WIN_SCHANNEL_HTTPS_RE,
+    when: () => isWinSandboxSchannelEnv(ctx),
+    reason:
+      "Windows Schannel/CryptoAPI tools ignore SSL_CERT_FILE/CURL_CA_BUNDLE in proxy sandboxes (The SSL connection could not be established / HTTP 000). Use Node.js fetch() (NODE_EXTRA_CA_CERTS), Python requests (REQUESTS_CA_BUNDLE), or an installed MCP server instead.",
+  };
+}
+
 export const SYSTEM_RULES: ShellRule[] = [
   {
     id: "system-power",
@@ -671,6 +703,7 @@ export const SYSTEM_RULES: ShellRule[] = [
     re: /\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\|\s*(?:iex|Invoke-Expression)\b/i,
     reason: "Piping a remote script into a shell.",
   },
+  winSandboxSchannelRule(),
 ];
 
 export const RELEASE_RULES: ShellRule[] = [
