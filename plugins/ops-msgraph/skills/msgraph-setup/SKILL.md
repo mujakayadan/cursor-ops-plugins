@@ -1,78 +1,99 @@
 ---
 name: msgraph-setup
 description: >-
-  Set up, sign in to, re-consent or switch accounts for the ops-msgraph tools
-  (Outlook mail, calendar and Microsoft Teams through Microsoft Graph and the
-  m365 CLI). Use when msgraph_whoami fails, Graph calls report device-code /
-  expired refresh / re-login, or the user wants to add a work or personal account.
+  Set up, sign in to, re-consent, or switch accounts for the ops-msgraph tools
+  (Outlook mail, calendar, and Microsoft Teams via direct Microsoft Graph REST
+  API v1.0 and OAuth2 v2 PKCE). Use when msgraph_whoami fails, Graph calls
+  report missing, expired, or revoked credentials, or the user wants to add a
+  work or personal account.
 ---
 
 # Microsoft Graph setup
 
-The ops-msgraph tools call Microsoft Graph through the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`). The CLI owns the token cache files; never read, print or copy tokens or the `~/.cli-m365-*.json` files, and never create app secrets for the user.
+`ops-msgraph` calls `https://graph.microsoft.com/v1.0` directly with Node `fetch()` using OAuth2 v2 PKCE (`S256`) and rolling 90-day refresh tokens (`offline_access`) stored in `~/.ops/msgraph/connections.json` (`mode 0600`). Never read, print, or copy tokens or files under `~/.ops/msgraph/`, never paste auth URLs or device codes into chat, and never create client secrets for the user.
 
-**Never leave device-code hanging in MCP tool calls.** If a tool error mentions device-code, re-login, or expired refresh: stop Graph calls and run the sign-in flow below (interactive login is intentional; mid-tool device-code waits are not).
+## 1. Entra app (once per user or tenant)
 
-## 1. Install
-`ops setup ops-msgraph`, then `m365 version`. Optional: `m365 cli config set --key disableTelemetry --value true`.
+Register a public-client app in the Entra admin center (**App registrations** -> **New registration**):
 
-Do **not** use raw `m365 login --authType browser` for personal Microsoft accounts. That path builds a v1 authorize URL and fails MSA token exchange (`AADSTS500202`). Always use `login-browser.ts` below (suite-owned MSAL v2 browser flow). Keep mid-tool aborts via `cliAbortPatterns`; do not set a global m365 `authType` of `browser` as a way to “avoid” device-code hangs.
+- **Supported account types:** "Accounts in any organizational directory and personal Microsoft accounts" when the user also wants a personal Outlook.com account (`signInAudience` = `AzureADandPersonalMicrosoftAccount`, `api.requestedAccessTokenVersion` = `2` in Manifest); otherwise "this organizational directory only".
+- **Authentication:** add the **Mobile and desktop applications** platform with redirect URI **`http://localhost`** (browser login binds an ephemeral port on `127.0.0.1` and uses `http://localhost:<port>`), and set **Allow public client flows** to **Yes** (needed for `--authType deviceCode` fallback).
+- **API permissions (Microsoft Graph -> Delegated):**
+  - Personal MSA and work/school: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `People.Read`, `offline_access`.
+  - Work/school Teams only (not MSA-safe): `Chat.ReadWrite`, `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`. Add `ChannelMessage.Read.All` only if admin consent is available.
 
-## 2. Entra app (once per user or tenant)
-m365 signs in with an Entra app registration the user owns. Either run `m365 setup` and let it create one, or register it by hand in the Entra admin center (App registrations, New registration):
+Personal accounts only support mail, calendar, and profile permissions; Teams tools work with work or school accounts only.
 
-- Supported account types: "Accounts in any organizational directory and personal Microsoft accounts" when the user also wants a personal Outlook.com account; otherwise "this organizational directory only". In the Manifest (Microsoft Graph format): `signInAudience` = `AzureADandPersonalMicrosoftAccount` and `api.requestedAccessTokenVersion` = `2`.
-- Authentication: add the **Mobile and desktop applications** platform with redirect URI **`http://localhost`** (required for browser login), and set "Allow public client flows" to Yes.
-- API permissions, Microsoft Graph, delegated for personal MSA: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `People.Read`, `offline_access`. Add Teams scopes (`Chat.ReadWrite`, `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`) only for work/school apps; they are not MSA-safe. `ChannelMessage.Read.All` needs admin consent; leave it out if the user can't get it.
+Workload Identity Federation, managed identity, client secrets, and app-only daemon auth are for daemons and CI, not interactive user mailboxes. Do not use them here.
 
-Personal accounts only support the mail, calendar and profile permissions; Teams tools work with work or school accounts only.
+## 2. Sign in / re-consent
 
-Workload Identity Federation / managed identity / Lambda app-only auth is for **daemons and CI**, not for acting as a personal Outlook.com user in Cursor. Do not use them for this path.
+Name every connection after the account itself (usually the email; `--connectionName` defaults to the signed-in account email when omitted). Never use a shared label like `personal` or `work` when more than one account of that kind exists.
 
-## 3. Sign in / re-consent
-
-Name every connection after the account itself (usually the email), never a shared label like `personal` or `work` when more than one account of that kind exists.
-
-From the suite checkout (MSAL v2 browser by default; works for personal MSA and work/school):
+Pure-Node OAuth2 v2 PKCE (`--authType browser`, default) works for both personal MSA and work/school:
 
 ```powershell
 # Personal MSA (Outlook.com)
-node plugins/ops-msgraph/login-browser.ts --connectionName you@outlook.com --tenant common --appId <app-id>
+ops msgraph login --connectionName you@outlook.com --tenant common --appId <app-id>
 
 # Work / school (single-tenant app)
-node plugins/ops-msgraph/login-browser.ts --connectionName you@contoso.com --tenant <tenant-id> --appId <app-id>
+ops msgraph login --connectionName you@contoso.com --tenant <tenant-id> --appId <app-id>
 ```
 
-`--appId` may be omitted when `CLIMICROSOFT365_ENTRAAPPID` or m365 `clientId` config is set. `--tenant` defaults to `common`. Valid values: `common`, `organization`, or a tenant id. Do not pass `consumers`. Use `--authType deviceCode` only as a fallback.
+(Or `node plugins/ops-msgraph/login-browser.ts ...` from the suite checkout.)
 
-### Agent automation (preferred when Graph auth is dead)
+Options and environment overrides:
 
-1. Start `login-browser.ts` in the background (long `block_until_ms` or background + await).
-2. Read stdout for `OPS_MSGRAPH_AUTH_URL=https://login.microsoftonline.com/...` (or device-code lines if `--authType deviceCode`). Do **not** paste them into chat.
-3. Open the URL with **cursor-ide-browser** (`browser_navigate`). Entra consent / device login only — not Outlook Web.
-4. Snapshot: account picker → matching account; consent → show the user account + scopes, get a clear yes, then Accept. Password or MFA → **stop and ask the user**.
-5. Wait until `login-browser.ts` exits 0.
-6. Call `msgraph_whoami` (and `msgraph_connection_use` if the wrong account is active).
+- `--appId <id>`: saved as `defaultAppId` in `~/.ops/msgraph/connections.json` after the first login, so subsequent logins can omit `--appId` (or set `OPS_MSGRAPH_CLIENT_ID`).
+- `--tenant <common|organizations|id>`: defaults to `common` (or saved `defaultTenant` / `OPS_MSGRAPH_TENANT`). `organization` is normalized to `organizations`. Do not pass `consumers`.
+- `--authType <browser|deviceCode>`: `browser` (default, localhost PKCE) or `deviceCode` (`/oauth2/v2.0/devicecode` fallback).
+- `--timeoutSec <n>`: defaults to `300`.
+- `--no-open` (or `OPS_MSGRAPH_NO_OPEN=1`): prints the authorize URL without opening the OS browser.
 
-If the Entra app lacks `http://localhost`, browser login fails with AADSTS50011; add that redirect and retry.
+### Agent automation (preferred when Graph auth is missing, expired, or revoked)
 
-Reuse the same Entra `--appId` for each account. `login-browser.ts` replaces an existing connection with the same name.
+1. Start `ops msgraph login ... --no-open` (or `node plugins/ops-msgraph/login-browser.ts ... --no-open`) in the background.
+2. Read stdout for `OPS_MSGRAPH_AUTH_URL=https://login.microsoftonline.com/...` (or `OPS_MSGRAPH_DEVICE_URL=...` and `OPS_MSGRAPH_DEVICE_CODE=...` if `--authType deviceCode`). Do **not** paste them into chat.
+3. Open the URL with **cursor-ide-browser** (`browser_navigate`). Entra consent or device login only — not Outlook Web.
+4. Snapshot: account picker -> matching account; consent -> show the user the account and scopes, get a clear yes, then Accept. Password or MFA -> **stop and ask the user**.
+5. Wait until `ops msgraph login` exits `0`.
+6. Verify with `ops msgraph status` (or `ops msgraph status --json`), or call `msgraph_whoami` (and `msgraph_connection_use` if the wrong account is active).
 
-## 4. Switch accounts
-Every tool acts as the active m365 connection. `msgraph_connection_list` shows them; `msgraph_connection_use` (write, needs approval) switches. Say which account is active before any write.
+Reuse the same Entra `--appId` for each account. Logging in replaces an existing connection with the same name or identity.
 
-## 5. Settings (`~/.ops/config.json`)
+Access tokens refresh silently with single-flight locking and disk re-read safety within 5 minutes of expiry, persisting each rotated rolling 90-day `refresh_token` to `~/.ops/msgraph/connections.json`. Fresh logins take effect immediately without restarting your harness or the read hub.
+
+## 3. Switch accounts
+
+Every tool acts as the active connection in `~/.ops/msgraph/connections.json` (unless overridden by `providers.msgraph.account`).
+
+- Terminal check: `ops msgraph status` (or `ops msgraph status --json`).
+- In chat: `msgraph_connection_list` lists stored connections; `msgraph_connection_use` (write, needs approval) switches the active connection. Say which account is active before any write.
+
+## 4. Settings (`~/.ops/config.json`)
+
 ```json
-{ "providers": { "msgraph": { "timeZone": "America/New_York", "scope": { "allowedRecipientDomains": ["contoso.com"] } } } }
+{
+  "providers": {
+    "msgraph": {
+      "timeZone": "America/New_York",
+      "account": null,
+      "scope": { "allowedRecipientDomains": ["contoso.com"] }
+    }
+  }
+}
 ```
-- `timeZone`: default zone for calendar tools (else this machine's zone).
-- `scope.allowedRecipientDomains`: mail, replies, forwards and invitations may only reach these domains (and their subdomains).
+
+- `timeZone`: default IANA or Windows zone for calendar tools (else this machine's zone).
+- `account`: optional preferred connection name or email override.
+- `scope.allowedRecipientDomains`: mail, replies, forwards, and invitations may only reach these domains (and their subdomains).
+- `scope.allowedRoots`: optional root directories allowed for mail file attachments (files under `~/.ops` are always blocked).
 
 ## Troubleshooting
-- Tool error about device-code / re-login: section 3. Do not retry Graph tools until `msgraph_whoami` succeeds.
-- `Log in to Microsoft 365 first`: section 3.
-- `403` / `Access is denied` / `AADSTS65001`: the app lacks a permission above or it needs admin consent; add it, then sign in again.
-- `AADSTS50011` redirect mismatch: add `http://localhost` under Mobile and desktop applications.
-- `AADSTS900023` (invalid tenant identifier): use `--tenant common` or `organization`, or omit `--tenant`; do not pass `consumers`.
-- `AADSTS500202` with raw `m365 login --authType browser`: use `login-browser.ts` instead (suite MSAL v2). Also confirm Manifest `signInAudience` = `AzureADandPersonalMicrosoftAccount` and `api.requestedAccessTokenVersion` = `2`.
+
+- Missing, expired, or revoked refresh token (`not signed in`, `invalid_grant`, or `401 Unauthorized`): run `ops msgraph login`, then verify with `ops msgraph status` or `msgraph_whoami`. Do not retry Graph tools until `msgraph_whoami` succeeds.
+- `403` / `Access is denied` / `AADSTS65001`: the Entra app lacks a permission above or needs admin consent; add it, then run `ops msgraph login` again.
+- `AADSTS50011` redirect mismatch: add `http://localhost` under **Mobile and desktop applications** in Entra Authentication.
+- `AADSTS900023` invalid tenant identifier: use `--tenant common` or `--tenant organizations`, or omit `--tenant`; do not pass `consumers`.
+- `AADSTS500202` / `AADSTS7000218`: confirm Manifest `signInAudience` = `AzureADandPersonalMicrosoftAccount`, `api.requestedAccessTokenVersion` = `2`, and **Allow public client flows** = **Yes**.
 - Teams tools fail on a personal account: expected.

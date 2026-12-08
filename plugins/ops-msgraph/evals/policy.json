@@ -1,5 +1,29 @@
 [
   {
+    "name": "whoami read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-read",
+      "mcpTool": "msgraph_whoami",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "connection list read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-read",
+      "mcpTool": "msgraph_connection_list",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
     "name": "read tool allowed",
     "event": "beforeMcp",
     "input": {
@@ -21,6 +45,18 @@
     },
     "expect": {
       "decision": "allow"
+    }
+  },
+  {
+    "name": "switching connection asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-write",
+      "mcpTool": "msgraph_connection_use",
+      "toolInput": "{\"name\":\"ana@contoso.com\"}"
+    },
+    "expect": {
+      "decision": "ask"
     }
   },
   {
@@ -66,86 +102,6 @@
       "mcpServer": "plugin-ops-msgraph-ops-msgraph-write",
       "mcpTool": "msgraph_mail_reply",
       "toolInput": "{}"
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "allows m365 status",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 status"
-    },
-    "expect": {
-      "decision": "allow"
-    }
-  },
-  {
-    "name": "allows m365 request GET",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 request --url \"@graph/me/messages?$top=5\""
-    },
-    "expect": {
-      "decision": "allow"
-    }
-  },
-  {
-    "name": "asks for m365 outlook mail send",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 outlook mail send --to ana@contoso.com --subject Hi --bodyContents x"
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "asks for m365 teams chat message send",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 teams chat message send --chatId 19:abc@thread.v2 --message hi"
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "asks for m365 request POST",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 request --method post --url \"@graph/me/sendMail\" --body \"{}\""
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "asks for m365 request -m delete",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 request -m delete --url @graph/me/events/AAMk"
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "asks for m365 removal",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 outlook room remove --id x"
-    },
-    "expect": {
-      "decision": "ask"
-    }
-  },
-  {
-    "name": "asks for m365 entra permission grant",
-    "event": "beforeShell",
-    "input": {
-      "command": "m365 entra app permission add --appId x --delegatedPermissions Mail.Send"
     },
     "expect": {
       "decision": "ask"

@@ -9,6 +9,7 @@ import { makeContext } from "../packages/core/mcp-server.ts";
 import control from "../plugins/ops-control/provider.ts";
 import { inhouseStatus, resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
 import { formatDuration } from "../plugins/ops-inhouse/login.ts";
+import { msgraphStatus } from "../plugins/ops-msgraph/client.ts";
 import { fsCmd } from "./fs.ts";
 import { REPO_ROOT } from "./lib.ts";
 import {
@@ -36,6 +37,10 @@ const USAGE = `ops — manage the tickit plugin suite from the terminal
                           sign in to Inhouse and store token in ~/.ops/inhouse.token (ops inhouse login --help)
   ops inhouse status [--json]
                           check Inhouse token readiness, source, host, and expiration metadata
+  ops msgraph login [options]
+                          sign in to Microsoft Graph via OAuth2 PKCE and store connections in ~/.ops/msgraph/connections.json
+  ops msgraph status [--json]
+                          check Microsoft Graph connections, active account, and token expiration metadata
   ops install [--to <harness>] [--out <dir>] [--no-user-env]
                           set up ~/.ops/, the ops command, read hub token, and compile harness bundles
   ops uninstall           remove the ops command and read hub token`;
@@ -45,6 +50,11 @@ const INHOUSE_USAGE = `ops inhouse — manage ops-inhouse authentication
   ops inhouse login [options]   capture accessToken2 into ~/.ops/inhouse.token (ops inhouse login --help)
   ops inhouse status [--json]   show live Inhouse token readiness, source, host, and expiration metadata`;
 
+const MSGRAPH_USAGE = `ops msgraph — manage ops-msgraph authentication
+
+  ops msgraph login [options]   sign in via pure-Node OAuth2 PKCE or device code into ~/.ops/msgraph/connections.json
+  ops msgraph status [--json]   show active Microsoft Graph connection, account, app id, and token expiration metadata`;
+
 const SCRIPTS = {
   setup: "setup.ts",
   doctor: "doctor.ts",
@@ -52,13 +62,21 @@ const SCRIPTS = {
   uninstall: "install.ts",
 } as const;
 
-type Command = keyof typeof SCRIPTS | "status" | "serve" | "worktree" | "inhouse" | "fs";
+type Command =
+  | keyof typeof SCRIPTS
+  | "status"
+  | "serve"
+  | "worktree"
+  | "inhouse"
+  | "msgraph"
+  | "fs";
 const COMMANDS: readonly string[] = [
   ...Object.keys(SCRIPTS),
   "status",
   "serve",
   "worktree",
   "inhouse",
+  "msgraph",
   "fs",
 ];
 
@@ -162,38 +180,44 @@ export function formatInhouseStatusReport(
   return { json, lines };
 }
 
+function runPluginLogin(pluginDir: string, args: string[]): number {
+  const result = spawnSync(
+    process.execPath,
+    [join(REPO_ROOT, "plugins", pluginDir, "login.ts"), ...args],
+    { stdio: "inherit" },
+  );
+  return result.status ?? 1;
+}
+
+function runStatusSubcommand(
+  rest: string[],
+  usage: string,
+  buildReport: () => { json: Record<string, unknown>; lines: string[] },
+): number {
+  let jsonFlag = false;
+  for (const arg of rest) {
+    if (arg === "--json") {
+      jsonFlag = true;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(usage);
+      return 0;
+    } else {
+      console.error(`Unknown option "${arg}"\n\n${usage}`);
+      return 64;
+    }
+  }
+  const report = buildReport();
+  console.log(jsonFlag ? JSON.stringify(report.json, null, 2) : report.lines.join("\n"));
+  return 0;
+}
+
 function inhouseCmd(args: string[]): number {
   const [sub, ...rest] = args;
   switch (sub) {
-    case "login": {
-      const result = spawnSync(
-        process.execPath,
-        [join(REPO_ROOT, "plugins", "ops-inhouse", "login.ts"), ...rest],
-        { stdio: "inherit" },
-      );
-      return result.status ?? 1;
-    }
-    case "status": {
-      let jsonFlag = false;
-      for (const arg of rest) {
-        if (arg === "--json") {
-          jsonFlag = true;
-        } else if (arg === "--help" || arg === "-h") {
-          console.log(INHOUSE_USAGE);
-          return 0;
-        } else {
-          console.error(`Unknown option "${arg}"\n\n${INHOUSE_USAGE}`);
-          return 64;
-        }
-      }
-      const report = formatInhouseStatusReport();
-      if (jsonFlag) {
-        console.log(JSON.stringify(report.json, null, 2));
-      } else {
-        console.log(report.lines.join("\n"));
-      }
-      return 0;
-    }
+    case "login":
+      return runPluginLogin("ops-inhouse", rest);
+    case "status":
+      return runStatusSubcommand(rest, INHOUSE_USAGE, () => formatInhouseStatusReport());
     case undefined:
     case "help":
     case "--help":
@@ -202,6 +226,76 @@ function inhouseCmd(args: string[]): number {
       return 0;
     default:
       console.error(`Unknown inhouse subcommand "${sub}"\n\n${INHOUSE_USAGE}`);
+      return 64;
+  }
+}
+
+export function formatMsgraphStatusReport(
+  env: NodeJS.ProcessEnv = process.env,
+  nowMs = Date.now(),
+): {
+  json: Record<string, unknown>;
+  lines: string[];
+} {
+  const st = msgraphStatus(env, nowMs);
+  const json: Record<string, unknown> = { ...st };
+  const state = st.ready
+    ? st.accessTokenExpired
+      ? "ready (access token expired; refresh token stored)"
+      : "ready"
+    : st.connections.length > 0
+      ? "needs login (missing refresh token or active selection)"
+      : "not signed in";
+
+  const lines = [`status  ${state}`, `store   ${st.storePath}`];
+  if (st.activeConnection) {
+    const accountLabel =
+      st.connectedAs && st.connectedAs !== st.activeConnection
+        ? `${st.activeConnection} (${st.connectedAs})`
+        : st.activeConnection;
+    lines.push(`account ${accountLabel}`);
+  }
+  if (st.appId) {
+    lines.push(`appId   ${st.appId}${st.tenant ? ` (tenant ${st.tenant})` : ""}`);
+  } else if (st.defaultAppId) {
+    lines.push(`appId   ${st.defaultAppId} (saved default)`);
+  }
+  if (st.expiresAt) {
+    const ttl =
+      st.expiresInSeconds === null
+        ? ""
+        : st.accessTokenExpired
+          ? ` (${formatDuration(st.expiresInSeconds)} ago)`
+          : ` (in ${formatDuration(st.expiresInSeconds)})`;
+    const refreshNote = st.hasRefreshToken ? "; refresh token stored" : "; no refresh token";
+    lines.push(`expires ${st.expiresAt}${ttl}${refreshNote}`);
+  }
+  if (st.connections.length > 1) {
+    lines.push(
+      `saved   ${st.connections.map((c) => `${c.name}${c.active ? " *" : ""}`).join(", ")}`,
+    );
+  }
+  if (!st.ready) {
+    lines.push("fix     run `ops msgraph login`");
+  }
+  return { json, lines };
+}
+
+function msgraphCmd(args: string[]): number {
+  const [sub, ...rest] = args;
+  switch (sub) {
+    case "login":
+      return runPluginLogin("ops-msgraph", rest);
+    case "status":
+      return runStatusSubcommand(rest, MSGRAPH_USAGE, () => formatMsgraphStatusReport());
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(MSGRAPH_USAGE);
+      return 0;
+    default:
+      console.error(`Unknown msgraph subcommand "${sub}"\n\n${MSGRAPH_USAGE}`);
       return 64;
   }
 }
@@ -258,6 +352,8 @@ async function main(command: Command, args: string[]): Promise<number> {
       return worktree(args);
     case "inhouse":
       return inhouseCmd(args);
+    case "msgraph":
+      return msgraphCmd(args);
     case "fs":
       return fsCmd(args);
     case "uninstall":

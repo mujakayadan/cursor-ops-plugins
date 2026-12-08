@@ -259,6 +259,7 @@ erDiagram
 | `.litemcp/suite.json` & `.litemcp/plugin.json` | Suite repo | Public source metadata | Git history | None | Parsed by `litemcp inspect` and `compile` |
 | `~/.ops/config.json` | `ops-control` / User | Internal workstation config | Persistent until edited | OS user file permissions | Read per MCP call and hook start |
 | `~/.ops/serve.token` | `litemcp serve` / User | Confidential local secret | Until rotated | OS file ACL (`0600`) | Loaded in `process.env` / Bearer verify |
+| `~/.ops/msgraph/connections.json` | `ops-msgraph` / User | Confidential OAuth2 tokens | Rolling 90-day refresh tokens until revoked | OS file ACL (`0600`), atomic rename write | Read/refreshed single-flight per Graph call |
 | `~/.ops/audit/YYYY-MM-DD.jsonl` | Hooks & MCP servers | Internal redacted logs | Daily JSONL files | OS user file permissions | Queryable read-only via `control_audit` |
 
 ## 9. Interfaces
@@ -270,7 +271,7 @@ erDiagram
 
 ## 10. Security
 
-- **Authentication & credential isolation:** Separate `read` vs. `write` CLI credentials configured per provider; `ops-*-read` binds strictly to `127.0.0.1:47821` with `Host`, `Origin`, and `timingSafeEqual` Bearer checks enforced by `litemcp serve`.
+- **Authentication & credential isolation:** Separate `read` vs. `write` CLI credentials configured per provider (`ops-msgraph` authenticates directly via OAuth2 v2 PKCE + rolling refresh tokens in `0600` `~/.ops/msgraph/connections.json` with single-flight disk re-read locking); `ops-*-read` binds strictly to `127.0.0.1:47821` with `Host`, `Origin`, and `timingSafeEqual` Bearer checks enforced by `litemcp serve`.
 - **Defense in depth:**
   1. `beforePrompt` & `beforeMcp` / `beforeShell` secret scanners block credentials before prompt or tool dispatch.
   2. Provider allowlists (`scope.owners`, `allowedTeams`, `allowedRegions`, `allowedAccounts`, `allowedRecipientDomains`) reject out-of-scope targets server-side even on harnesses without hooks.

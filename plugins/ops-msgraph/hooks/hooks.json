@@ -7,14 +7,6 @@
         "timeout": 10,
         "failClosed": true
       }
-    ],
-    "beforeShell": [
-      {
-        "command": "node ./lib/core/run-guard.ts beforeShell",
-        "matcher": "\\bm365(\\.exe|\\.cmd)?\\s",
-        "timeout": 10,
-        "failClosed": true
-      }
     ]
   }
 }
