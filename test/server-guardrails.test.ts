@@ -251,6 +251,10 @@ describe("server-side callTool guardrails without client hooks", () => {
       /Scope policy: outsider@evil\.com not in/,
     );
     await assert.rejects(
+      () => runDirect(msgraph, "write", "msgraph_connection_use", { name: "../bad" }),
+      /Invalid arguments/,
+    );
+    await assert.rejects(
       () =>
         runDirect(google, "write", "google_drive_mkdir", {
           name: "--force",
@@ -365,6 +369,15 @@ describe("server-side callTool guardrails without client hooks", () => {
       writeFileSync(tokenFile, "secret-token");
       await assert.rejects(() => uploadFile(tokenFile, undefined), /ops home directory/);
       await assert.rejects(() => uploadFile(outsidePdf, "../evil.pdf"), /plain filename/);
+
+      const msgraphDir = join(home, "msgraph");
+      mkdirSync(msgraphDir, { recursive: true });
+      const msgraphStore = join(msgraphDir, "connections.json");
+      writeFileSync(msgraphStore, '{"version":1,"connections":[]}');
+      assert.throws(
+        () => resolveMailAttachments([{ path: msgraphStore }]),
+        /must not be under the ops home directory/,
+      );
     } finally {
       if (prevOpsHome === undefined) delete process.env.OPS_HOME;
       else process.env.OPS_HOME = prevOpsHome;

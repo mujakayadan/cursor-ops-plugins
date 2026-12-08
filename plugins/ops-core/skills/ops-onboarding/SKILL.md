@@ -1,6 +1,6 @@
 ---
 name: ops-onboarding
-description: Set up, finish setting up or troubleshoot the ops plugin suite on this machine - missing CLIs, provider sign-ins, per-tier credentials (read-only vs write) for gh, doctl, aws, vercel and m365, scope fences in ~/.ops/config.json, privileged-action enablement, and read server connection problems. Use when the user asks to set up or onboard the suite or a plugin, when `ops doctor` or `litemcp doctor` reports failures, or when ops-* MCP tools fail with "not found", auth or connection errors.
+description: Set up, finish setting up or troubleshoot the ops plugin suite on this machine - missing CLIs, provider sign-ins, per-tier credentials (read-only vs write) for gh, doctl, aws, vercel and Microsoft Graph, scope fences in ~/.ops/config.json, privileged-action enablement, and read server connection problems. Use when the user asks to set up or onboard the suite or a plugin, when `ops doctor` or `litemcp doctor` reports failures, or when ops-* MCP tools fail with "not found", auth or connection errors.
 ---
 
 # Ops plugin onboarding
@@ -11,7 +11,7 @@ A machine without the suite starts with the bootstrap in the repository's `AGENT
 
 1. Run `ops doctor --dir <compiled-bundle-dir> --json` (omit `--dir` if checking host CLIs and hub only, or run `litemcp doctor --dir <compiled-bundle-dir> --probe-url http://127.0.0.1:47821/health --json` directly for bundle verification). Every `ops doctor` row that isn't `OK` has a `fix`.
 2. Apply fixes yourself: `ops setup <plugin> --yes` for missing CLIs (`--optional` for feature-only tools), `ops serve --restart` (or restarting `litemcp serve --config <suite> --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token`) for the shared read hub, and `ops install --to <harness>` (or `litemcp compile`) for compiled bundles and `~/.ops/serve.token`.
-3. Hand sign-ins to the user when the fix needs a browser, device code or pasted token (`in your terminal: <command>`). Ask them to run it in their terminal. Never take a token in chat. Exception: Microsoft Graph re-consent may use `login-browser.ts` plus `cursor-ide-browser` for the Entra consent page only (see `msgraph-setup`); MFA and passwords stay with the user.
+3. Hand sign-ins to the user when the fix needs a browser, device code or pasted token (`in your terminal: <command>`). Ask them to run it in their terminal. Never take a token in chat. Exception: Microsoft Graph sign-in or re-consent may use `ops msgraph login` (or `login-browser.ts`) plus `cursor-ide-browser` for the Entra consent page only (see `msgraph-setup`); MFA and passwords stay with the user.
 4. Run the doctor again until no `FAIL` remains for the providers the user wants. Skipped providers can stay failing; say which.
 5. Verify from chat: call `control_status` and, for each signed-in provider, its `onboarding.whoami` read tool (for example `github_whoami`).
 6. Set the user profile if `control_profile_get` returns none: ask with AskQuestion which expertise level describes the user (senior software engineer, software engineer, technical, not technical) and their role, then save it with `control_profile_set`. Every later conversation starts with it.
@@ -36,7 +36,7 @@ You can't edit `~/.ops/config.json` (the guardrails deny it). Ask what the user 
 | DigitalOcean | custom-scoped read token: `doctl auth init --context ops-read`, `args: ["--context","ops-read"]` | `doctl auth init --context ops-write`, `args: ["--context","ops-write"]` |
 | AWS | SSO profile with ReadOnlyAccess: `args: ["--profile","acme-readonly"]` | scoped deploy role: `args: ["--profile","acme-deployer"]` |
 | Vercel | `args: ["--global-config","~/.ops/vercel-read"]` + `vercel login` with that flag | default `vercel login` |
-| Microsoft Graph | the active m365 connection via `login-browser.ts` / `msgraph-setup` (shared: m365 can't pick an account per process) | same; writes rely on approvals and `msgraph.scope.allowedRecipientDomains` |
+| Microsoft Graph | active connection in `~/.ops/msgraph/connections.json` via `ops msgraph login` / `msgraph-setup` (or `providers.msgraph.account`) | same; writes rely on approvals and `msgraph.scope.allowedRecipientDomains` |
 
 Also set scope guards: `github.scope.owners`, `vercel.scope.teamId`, `aws.scope.allowedAccounts` / `allowedRegions`, `digitalocean.scope.protectedTags`, `msgraph.scope.allowedRecipientDomains`.
 

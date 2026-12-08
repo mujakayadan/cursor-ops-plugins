@@ -81,7 +81,7 @@ litemcp inspect .
 # Initialize ~/.ops/ (config.json, 0600 serve.token, OPS_MCP_TOKEN, ops launcher)
 node scripts/ops.ts install
 
-# Install missing provider CLIs (gh, doctl, aws, vercel, m365, mermaid-cli, uv, ...)
+# Install missing provider CLIs (gh, doctl, aws, vercel, mermaid-cli, uv, ...)
 ops setup --yes
 ```
 
@@ -272,11 +272,11 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 
 ### Microsoft 365 (`ops-msgraph`)
 
-`ops-msgraph` acts on Outlook mail, calendars, and Microsoft Teams via the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`).
-- **Read:** identity, mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and messages.
-- **Write (always approved):** send, draft (up to 10 attachments, 25 MB each; Graph upload sessions above 3 MB; `msgraph_mail_attach`), reply, forward, move, mark mail; create, update, respond to, and cancel events; post Teams chat/channel messages and thread replies. Nothing hard-deletes.
-- **Accounts:** `node plugins/ops-msgraph/login-browser.ts --connectionName <email>` per account (suite MSAL v2 browser flow supporting both personal MSA and work/school; Teams requires work/school). `msgraph_connection_use` switches active connections.
-- **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences recipients, and message/event bodies are treated as untrusted data. See `msgraph-setup` and `m365-assistant`.
+`ops-msgraph` calls the Microsoft Graph REST API v1.0 directly over Node `fetch()` with OAuth2 v2 PKCE (`S256`) and rolling 90-day refresh tokens (`offline_access`) stored in `~/.ops/msgraph/connections.json` (`mode 0600`).
+- **Read:** identity (`msgraph_whoami`, `msgraph_connection_list`), mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and messages.
+- **Write (always approved):** send, draft (up to 10 attachments, 25 MB each; Graph upload sessions above 3 MB; `msgraph_mail_attach`), reply, forward, move, mark mail; create, update, respond to, and cancel events; post Teams chat/channel messages and thread replies; `msgraph_connection_use` to switch active connections. Nothing hard-deletes.
+- **Accounts:** `ops msgraph login` (or `node plugins/ops-msgraph/login-browser.ts`) per account (pure-Node PKCE browser flow by default or `--authType deviceCode` fallback; supports both personal MSA and work/school; Teams requires work/school) and `ops msgraph status` to check readiness. `msgraph_connection_use` or `providers.msgraph.account` selects the active account.
+- **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences recipients, `providers.msgraph.scope.allowedRoots` fences attachments (with `~/.ops` always blocked), `secret-file-read` blocks shell reads under `~/.ops/msgraph/`, and message/event bodies are treated as untrusted data. See `msgraph-setup` and `m365-assistant`.
 
 ### Google (`ops-google`)
 
@@ -449,7 +449,7 @@ See [config.example.json](config.example.json) for defaults.
 | `providers.digitalocean.scope.protectedTags` | `["production"]` | Tags protected from privileged actions |
 | `providers.scaffold.source` / `ref` | repo GitHub URL / latest tag | Copier template source and ref |
 | `providers.scaffold.scope.allowedRoots` | `[]` (anywhere) | Allowed parent folders for new projects |
-| `providers.msgraph.scope.allowedRecipientDomains` / `timeZone` | `[]` / `null` | Allowed mail/calendar domains and default time zone |
+| `providers.msgraph.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed mail/calendar domains, preferred connection, and default time zone |
 | `providers.google.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed Gmail/Drive/Calendar domains, default account, and time zone |
 | `providers.bitwarden.scope.allowedRoots` | `[]` (anywhere) | Allowed target directories for `bitwarden_inject_env` `.env` writes |
 | `providers.mermaid.browserPath` / `providers.latex.engine` | `null` | Browser executable for Mermaid and default TeX engine |
