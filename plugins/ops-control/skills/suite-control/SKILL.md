@@ -15,7 +15,7 @@ description: Inspect and adjust the ops plugin suite with the ops-control tools.
 
 ## Report and triage
 
-- `control_report` (read tier, zero-prompt intake) records a suite bug, `feature_request`, `new_plugin`, `mcp_down`, `guardrail_false_positive`, or `template_or_docs_gap` into `~/.ops/feedback/reports.json` (`0o600`, max 200 reports / 100 active). It redacts secrets, scrubs home paths to `~`, deduplicates active reports by SHA-256 fingerprint (incrementing `occurrences`), captures redacted suite/harness/hub/audit diagnostics, and returns self-service `driftHints`.
+- `control_report` (read tier, zero-prompt intake) records a suite bug, `feature_request`, `new_plugin`, `mcp_down`, `guardrail_false_positive`, or `template_or_docs_gap` into `~/.ops/feedback/reports.json` (`0o600`, max 200 reports / 100 active). Also log recurring environment, sandbox, or CLI blockers lacking an `ops-*` tool or `ops doctor` check once as `feature_request` or `new_plugin`. It redacts secrets, scrubs home paths to `~`, deduplicates active reports by SHA-256 fingerprint (incrementing `occurrences`), captures redacted suite/harness/hub/audit diagnostics, and returns self-service `driftHints`.
 - `control_report_update` (write tier, asks approval) updates a report's `status` (`open | triaged | in_progress | resolved | wontfix | upstream`), `disposition` (`redirect_guardrail | env_doctor | code_fix | feature_impl | new_plugin | upstream_harness | wontfix`), `githubIssueNumber`, `githubIssueUrl`, `prUrl`, `fixCommit`, and `resolutionNote`.
 - For end-to-end triage, GitHub issue filing, and PR delivery on `mujakayadan/tickit`, use the `suite-maintainer` agent or `suite-maintainer` skill.
 
