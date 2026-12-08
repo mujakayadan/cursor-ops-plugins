@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { CanonicalHookInput, Decision, ShellRule } from "../lib/core/types.ts";
 
@@ -226,55 +227,107 @@ function splitShellSegments(command: string): string[] {
 
 function tokenizeArgs(segment: string): string[] {
   const tokens: string[] = [];
-  const reTok = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  const reTok = /"[^"]*"|'[^']*'|\S+/g;
   let match: RegExpExecArray | null = reTok.exec(segment);
   while (match) {
-    tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+    tokens.push(match[0]);
     match = reTok.exec(segment);
   }
   return tokens;
 }
 
-function resolveTargetDir(base: string | undefined, target: string): string | undefined {
-  const clean = unquoteArg(target);
-  if (!clean || DYNAMIC_REF_RE.test(clean)) return undefined;
-  if (isAbsolute(clean)) return clean;
-  return base ? resolve(base, clean) : undefined;
+function lookupEnv(name: string): string | undefined {
+  const direct = process.env[name];
+  if (direct) return direct;
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toUpperCase() === upper && value) return value;
+  }
+  return undefined;
+}
+
+function expandKnownPathVars(raw: string): string | undefined {
+  if (/`|\$\(/.test(raw)) return undefined;
+  let missing = false;
+  const sub = (_match: string, name: string): string => {
+    const value = lookupEnv(name);
+    if (!value) {
+      missing = true;
+      return "";
+    }
+    return value;
+  };
+  const expanded = raw
+    .replace(/^~(?=$|[\\/])/, () => homedir())
+    .replace(/\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}/gi, sub)
+    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)/gi, sub)
+    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, sub)
+    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, sub);
+  if (missing || /[$%]/.test(expanded)) return undefined;
+  return expanded;
+}
+
+interface ResolvedDir {
+  path: string;
+  absolute: boolean;
+}
+
+function resolveTargetDir(base: string | undefined, target: string): ResolvedDir | undefined {
+  const trimmed = target.trim();
+  const singleQuoted = trimmed.startsWith("'") && trimmed.endsWith("'");
+  const clean = unquoteArg(trimmed);
+  if (!clean) return undefined;
+  const expanded = singleQuoted
+    ? DYNAMIC_REF_RE.test(clean)
+      ? undefined
+      : clean
+    : expandKnownPathVars(clean);
+  if (!expanded) return undefined;
+  if (isAbsolute(expanded)) return { path: expanded, absolute: true };
+  return base ? { path: resolve(base, expanded), absolute: false } : undefined;
 }
 
 function resolveGitRepoForSegment(
   segment: string,
   activeCwd: string | undefined,
   fallbackCwd: string | undefined,
-): string | undefined {
+): { cwd: string | undefined; overridden: boolean } {
   const tokens = tokenizeArgs(segment);
   const gitIdx = tokens.findIndex((t) => /^git(?:\.exe)?$/i.test(t));
-  if (gitIdx === -1) return activeCwd ?? fallbackCwd;
+  if (gitIdx === -1) return { cwd: activeCwd ?? fallbackCwd, overridden: false };
 
   let effectiveCwd = activeCwd;
+  let overridden = false;
   for (let i = gitIdx + 1; i < tokens.length; i += 1) {
     const tok = tokens[i] ?? "";
     if (!tok.startsWith("-")) break;
     if (tok === "-C") {
       const next = tokens[i + 1];
-      if (!next) return fallbackCwd;
+      if (!next) return { cwd: fallbackCwd, overridden: false };
       const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, next);
-      if (!resolved) return fallbackCwd;
-      effectiveCwd = resolved;
+      if (!resolved) return { cwd: fallbackCwd, overridden: false };
+      effectiveCwd = resolved.path;
+      if (resolved.absolute) overridden = true;
       i += 1;
       continue;
     }
     if (tok.startsWith("-C") && tok.length > 2) {
       const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, tok.slice(2));
-      if (!resolved) return fallbackCwd;
-      effectiveCwd = resolved;
+      if (!resolved) return { cwd: fallbackCwd, overridden: false };
+      effectiveCwd = resolved.path;
+      if (resolved.absolute) overridden = true;
       continue;
     }
     if (tok === "-c" || tok === "--git-dir" || tok === "--work-tree") {
       i += 1;
     }
   }
-  return effectiveCwd ?? fallbackCwd;
+  return { cwd: effectiveCwd ?? fallbackCwd, overridden };
+}
+
+interface DirFrame {
+  dir: string | undefined;
+  uncertain: boolean;
 }
 
 function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
@@ -284,8 +337,9 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
   }
 
   const normalized = normalizeCommand(p.command);
-  const dirStack: Array<string | undefined> = [baseCwd];
-  let uncertain = false;
+  const dirStack: DirFrame[] = [{ dir: baseCwd, uncertain: false }];
+  const currentFrame = (): DirFrame =>
+    dirStack[dirStack.length - 1] ?? { dir: baseCwd, uncertain: false };
 
   for (const rawSegment of splitShellSegments(normalized)) {
     const segment = rawSegment
@@ -300,31 +354,43 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
     }
 
     const pushMatch = segment.match(
-      /^(?:pushd|Push-Location)\s+(?:-Path\s+)?("[^"]+"|'[^']+'|\S+)/i,
+      /^(?:pushd|Push-Location)\s+(?:-(?:Path|LiteralPath)\s+)?("[^"]+"|'[^']+'|\S+)/i,
     );
     if (pushMatch?.[1]) {
-      const resolved = resolveTargetDir(dirStack.at(-1), pushMatch[1]);
-      if (!resolved) uncertain = true;
-      dirStack.push(resolved ?? baseCwd);
+      const cur = currentFrame();
+      const resolved = resolveTargetDir(cur.dir, pushMatch[1]);
+      dirStack.push(
+        resolved
+          ? { dir: resolved.path, uncertain: resolved.absolute ? false : cur.uncertain }
+          : { dir: baseCwd, uncertain: true },
+      );
       continue;
     }
 
     const cdMatch = segment.match(
-      /^(?:cd(?:\s+\/d)?|chdir|Set-Location|sl)\s+(?:-Path\s+)?("[^"]+"|'[^']+'|\S+)/i,
+      /^(?:cd(?:\s+\/d)?|chdir|Set-Location|sl)\s+(?:-(?:Path|LiteralPath)\s+)?("[^"]+"|'[^']+'|\S+)/i,
     );
     if (cdMatch?.[1]) {
-      const resolved = resolveTargetDir(dirStack.at(-1), cdMatch[1]);
-      if (!resolved) uncertain = true;
-      dirStack[dirStack.length - 1] = resolved ?? baseCwd;
+      const cur = currentFrame();
+      const resolved = resolveTargetDir(cur.dir, cdMatch[1]);
+      dirStack[dirStack.length - 1] = resolved
+        ? { dir: resolved.path, uncertain: resolved.absolute ? false : cur.uncertain }
+        : { dir: baseCwd, uncertain: true };
       continue;
     }
 
     if (!ruleRe.test(segment)) continue;
-    if (uncertain && baseCwd && ENV_BRANCH_RE.test(currentBranch(baseCwd) ?? "")) {
+    const cur = currentFrame();
+    const target = resolveGitRepoForSegment(segment, cur.dir, baseCwd);
+    if (
+      cur.uncertain &&
+      !target.overridden &&
+      baseCwd &&
+      ENV_BRANCH_RE.test(currentBranch(baseCwd) ?? "")
+    ) {
       return true;
     }
-    const targetCwd = resolveGitRepoForSegment(segment, dirStack.at(-1), baseCwd);
-    if (targetCwd && ENV_BRANCH_RE.test(currentBranch(targetCwd) ?? "")) {
+    if (target.cwd && ENV_BRANCH_RE.test(currentBranch(target.cwd) ?? "")) {
       return true;
     }
   }
@@ -620,7 +686,7 @@ export const SECRET_RULES: ShellRule[] = [
   {
     id: "secret-file-read",
     decision: "ask",
-    re: /\b(?:cat|type|Get-Content|gc|less|more|head|tail|bat|nl|xxd|base64|Copy-Item|cp|scp)\b[^;&|]*(?:\.ssh[\\/]id_|\.ssh[\\/][^\s"']*\.pem|\.aws[\\/]credentials|\.docker[\\/]config\.json|\.kube[\\/]config|\.netrc|\.pgpass|\.git-credentials|\.npmrc|\.pypirc|gcloud[\\/](?:credentials|application_default)|\.azure[\\/](?:accessTokens|msal_token_cache)|\.cli-m365-(?:msal|tokens|msal-cache)\.json)/i,
+    re: /\b(?:cat|type|Get-Content|gc|less|more|head|tail|bat|nl|xxd|base64|Copy-Item|cp|scp)\b[^;&|]*(?:\.ssh[\\/]id_|\.ssh[\\/][^\s"']*\.pem|\.aws[\\/]credentials|\.docker[\\/]config\.json|\.kube[\\/]config|\.netrc|\.pgpass|\.git-credentials|\.npmrc|\.pypirc|gcloud[\\/](?:credentials|application_default)|\.azure[\\/](?:accessTokens|msal_token_cache)|\.cli-m365-(?:msal|tokens|msal-cache)\.json|\.ops[\\/]msgraph[\\/])/i,
     reason: "Reading a credential file into the agent context.",
   },
   {

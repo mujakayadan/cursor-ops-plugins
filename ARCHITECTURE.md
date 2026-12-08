@@ -2,7 +2,7 @@
 
 ![tickit - Agentic toolkit](docs/assets/tickit-logo.svg)
 
-`tickit` (from *Agentic toolkit*) is a canonical, least-privilege plugin toolkit and Copier template suite authored once in `.litemcp/` canonical format and compiled via `litemcp` to Cursor, Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, and Copilot. It ships 24 modular plugins—tiered `read`/`write`/`privileged` external provider integrations, fail-closed security and GitOps guardrails, automated code/doc/performance/security review gates, project scaffolders, Mermaid/LaTeX diagramming, enterprise architecture blueprinting, and persistent workstation memory—with zero runtime npm dependencies.
+`tickit` (from *Agentic toolkit*) is a canonical, least-privilege plugin toolkit and Copier template suite authored once in `.litemcp/` canonical format and compiled via `litemcp` to Cursor, Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, and Copilot. It ships 25 modular plugins—tiered `read`/`write`/`privileged` external provider integrations, fail-closed security and GitOps guardrails, automated code/doc/performance/security review gates, project scaffolders, Mermaid/LaTeX diagramming, enterprise architecture blueprinting, and persistent workstation memory—with zero runtime npm dependencies.
 
 | | |
 | --- | --- |
@@ -15,11 +15,11 @@
 
 ### In scope
 
-- **Canonical 24-plugin toolkit (`.litemcp/suite.json` + `.litemcp/plugin.json`):**
-  - 18 tiered provider plugins (`ops-architecture`, `ops-aws`, `ops-control`, `ops-digitalocean`, `ops-fs`, `ops-github`, `ops-google`, `ops-inhouse`, `ops-latex`, `ops-memory`, `ops-mermaid`, `ops-models`, `ops-msgraph`, `ops-oss`, `ops-research`, `ops-scaffold`, `ops-vercel`, `ops-yarba`).
+- **Canonical 25-plugin toolkit (`.litemcp/suite.json` + `.litemcp/plugin.json`):**
+  - 19 tiered provider plugins (`ops-architecture`, `ops-aws`, `ops-bitwarden`, `ops-control`, `ops-digitalocean`, `ops-fs`, `ops-github`, `ops-google`, `ops-inhouse`, `ops-latex`, `ops-memory`, `ops-mermaid`, `ops-models`, `ops-msgraph`, `ops-oss`, `ops-research`, `ops-scaffold`, `ops-vercel`, `ops-yarba`).
   - 1 external pinned MCP plugin (`ops-rea`).
   - 5 guardrail, reviewer, and investigator plugins (`ops-core`, `ops-docs`, `ops-performance`, `ops-security`, `ops-standards`).
-- **Consolidated `litemcp serve` hub module (`hub.entry`):** In-process loopback Streamable HTTP routing mounting all 18 provider `read` tiers (`/mcp/<provider>`) on `127.0.0.1:47821`.
+- **Consolidated `litemcp serve` hub module (`hub.entry`):** In-process loopback Streamable HTTP routing mounting all 19 provider `read` tiers (`/mcp/<provider>`) on `127.0.0.1:47821`.
 - **Canonical fail-closed hooks & turn-end reviewers:** `CanonicalHookInput` / `CanonicalHookResult` hooks compiled and multiplexed via `litemcp compile --multiplex`.
 - **Integrated Copier project templates (`templates/`):** Python (`library`, `cli`, `backend`), TypeScript (`next`), and Java (`library`, `cli`, `backend`) profiles with built-in GitOps workflows and standards sync.
 
@@ -39,8 +39,8 @@
 
 | Metric | Target | Measured by |
 | --- | --- | --- |
-| Canonical format compliance | 24 of 24 plugins pass `.litemcp/` validation + `litemcp inspect` | `scripts/validate.ts` and `litemcp inspect` |
-| Shared read hub memory footprint | 1 shared HTTP process serving all 18 provider read tiers across all open harnesses | `litemcp doctor --probe-url` and process inspection |
+| Canonical format compliance | 25 of 25 plugins pass `.litemcp/` validation + `litemcp inspect` | `scripts/validate.ts` and `litemcp inspect` |
+| Shared read hub memory footprint | 1 shared HTTP process serving all 19 provider read tiers across all open harnesses | `litemcp doctor --probe-url` and process inspection |
 | Security & contract verification | 100% pass across Biome, `tsc`, Vitest, policy/contract evals, and Copier templates | `pnpm run ci` and `pnpm run templates:test` |
 | Cross-harness compile parity | Clean bundles emitted for all 7 harnesses with documented capability guarantees | Cross-harness `litemcp compile` verification in CI |
 
@@ -50,9 +50,9 @@
 
 | ID | Requirement | Actor | Priority |
 | --- | --- | --- | --- |
-| FR-01 | Declare the entire 24-plugin suite in `.litemcp/suite.json` and per-plugin `.litemcp/plugin.json` manifests with canonical `${PLUGIN_ROOT}` and `${env:VAR}` placeholders | Developer | Must |
+| FR-01 | Declare the entire 25-plugin suite in `.litemcp/suite.json` and per-plugin `.litemcp/plugin.json` manifests with canonical `${PLUGIN_ROOT}` and `${env:VAR}` placeholders | Developer | Must |
 | FR-02 | Compile `tickit` cleanly to all 7 `litemcp` target harnesses (`cursor`, `antigravity`, `claude-code`, `codex`, `gemini-cli`, `opencode`, `copilot`) with documented CLI workflows | Developer | Must |
-| FR-03 | Export an in-process hub handler module (`hub.entry`) exposing all 18 provider `read` tiers at `/mcp/<provider>` inside `litemcp serve` while keeping `write`/`privileged` tools on per-harness `stdio` | Coding Harness | Must |
+| FR-03 | Export an in-process hub handler module (`hub.entry`) exposing all 19 provider `read` tiers at `/mcp/<provider>` inside `litemcp serve` while keeping `write`/`privileged` tools on per-harness `stdio` | Coding Harness | Must |
 | FR-04 | Author all guardrail (`ops-core`) and reviewer (`ops-security`, `ops-performance`, `ops-standards`, `ops-docs`) hooks against `CanonicalHookInput` / `CanonicalHookResult` and document exact hook vs. guided capabilities per harness | Coding Harness | Must |
 | FR-05 | Rebrand repository, package metadata, Copier defaults (`copier.yml`, `DEFAULT_SOURCE`), `AGENTS.md`, templates, and `tickit-logo.svg` consistently under `mujakayadan/tickit` | Developer | Must |
 | FR-06 | Scaffold and test Python, TypeScript, and Java projects via `ops-scaffold` and Copier templates with synchronized shared GitOps workflows and standards | Developer | Must |
@@ -104,7 +104,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   dev["Developer<br/>[Person]"]
-  tickit["tickit Canonical Suite<br/>[24 Plugins, Hub Module, Copier Templates]"]
+  tickit["tickit Canonical Suite<br/>[25 Plugins, Hub Module, Copier Templates]"]
   litemcp["litemcp Compiler & Runtime<br/>[CLI, dispatch, mcp-proxy, serve]"]
   harnesses["7 Coding Harnesses<br/>[Cursor, Antigravity, Claude, Codex, Gemini, OpenCode, Copilot]"]
   ext["External Cloud & SaaS APIs<br/>[GitHub, Vercel, AWS, DO, Google, M365, Git/Local]"]
@@ -122,17 +122,17 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph boundary["tickit + litemcp Local Architecture"]
-    suite[("Canonical Suite (.litemcp/)<br/>[24 Plugins, JSON & Markdown]")]
+    suite[("Canonical Suite (.litemcp/)<br/>[25 Plugins, JSON & Markdown]")]
     core["Shared Core & Guards<br/>[packages/core, ops-core]"]
     hubmod["In-Process Read Hub Module<br/>[hub.entry -> litemcp serve]"]
     writemcp["Per-Harness Stdio Write MCP<br/>[lib/core/run-mcp.ts --tier write]"]
     copier["Copier Templates<br/>[templates/python, typescript, java]"]
-    opsdir[("Local State & Audit<br/>[~/.ops/config.json, token, audit]")]
+    opsdir[("Local State & Audit<br/>[~/.ops/config.json, token, audit, feedback]")]
   end
 
   core -->|"Vendored into every plugin"| hubmod
   core -->|"Vendored into every plugin"| writemcp
-  suite -->|"Declares 18 read routes"| hubmod
+  suite -->|"Declares 19 read routes"| hubmod
   suite -->|"Declares stdio write servers"| writemcp
   hubmod -->|"Reads scoped config"| opsdir
   writemcp -->|"Appends redacted audit JSONL"| opsdir
@@ -141,9 +141,9 @@ flowchart TB
 
 | Container | Responsibility | Technology | Interfaces | Source path |
 | --- | --- | --- | --- | --- |
-| Canonical Plugin Suite | 24 modular plugins (`.litemcp/plugin.json`, `mcp.json`, `hooks.json`, `rules/*.md`, `skills/`, `agents/`) | JSON, Markdown, Node `>= 24` TypeScript | Consumed by `litemcp inspect` / `compile` | `.litemcp/suite.json`, `plugins/` |
+| Canonical Plugin Suite | 25 modular plugins (`.litemcp/plugin.json`, `mcp.json`, `hooks.json`, `rules/*.md`, `skills/`, `agents/`) | JSON, Markdown, Node `>= 24` TypeScript | Consumed by `litemcp inspect` / `compile` | `.litemcp/suite.json`, `plugins/` |
 | Shared Core & Guardrails | Schema validator, CLI runner, redactor, scoped MCP factory, security/git/secret regex engine | Native Node ESM TypeScript (zero deps) | `CanonicalHookInput` / `CanonicalHookResult`, MCP stdio/HTTP handlers | `packages/core/`, `plugins/ops-core/` |
-| In-Process Read Hub Module | Mounts all 18 provider `read` tiers for `litemcp serve` in one Node process | TypeScript module loaded by `litemcp serve` | Exports `Record<string, RpcHandler>` (`/mcp/<provider>`) | `scripts/hub.ts` |
+| In-Process Read Hub Module | Mounts all 19 provider `read` tiers for `litemcp serve` in one Node process | TypeScript module loaded by `litemcp serve` | Exports `Record<string, RpcHandler>` (`/mcp/<provider>`) | `scripts/hub.ts` |
 | Per-Harness Write MCPs | Executes user-approved mutations and typed privileged actions behind harness `beforeMcp` hooks | Local `stdio` Node script | MCP JSON-RPC over stdin/stdout | `packages/core/run-mcp.ts`, `plugins/*/provider.ts` |
 | Copier Templates | Generates typed Python, Next.js TypeScript, and Java repos matching GitOps standards | Copier Jinja templates + GitHub workflows | `scaffold_create`, `copier copy/update` | `copier.yml`, `templates/` |
 
@@ -259,18 +259,20 @@ erDiagram
 | `.litemcp/suite.json` & `.litemcp/plugin.json` | Suite repo | Public source metadata | Git history | None | Parsed by `litemcp inspect` and `compile` |
 | `~/.ops/config.json` | `ops-control` / User | Internal workstation config | Persistent until edited | OS user file permissions | Read per MCP call and hook start |
 | `~/.ops/serve.token` | `litemcp serve` / User | Confidential local secret | Until rotated | OS file ACL (`0600`) | Loaded in `process.env` / Bearer verify |
+| `~/.ops/msgraph/connections.json` | `ops-msgraph` / User | Confidential OAuth2 tokens | Rolling 90-day refresh tokens until revoked | OS file ACL (`0600`), atomic rename write | Read/refreshed single-flight per Graph call |
 | `~/.ops/audit/YYYY-MM-DD.jsonl` | Hooks & MCP servers | Internal redacted logs | Daily JSONL files | OS user file permissions | Queryable read-only via `control_audit` |
+| `~/.ops/feedback/reports.json` | `ops-control` / User | Internal redacted feedback store | Bounded (max 200 reports / 100 active) | OS file ACL (`0600`), atomic rename write | Deduplicated by `control_report`, queried via `control_reports`, triaged via `control_report_update` |
 
 ## 9. Interfaces
 
-- **Suite Hub Entry (`scripts/hub.ts` declared in `.litemcp/suite.json`):** Exports an async builder returning `Record<string, RpcHandler>` for all 18 provider `read` servers mounted by `litemcp serve` at `POST /mcp/<provider>`.
+- **Suite Hub Entry (`scripts/hub.ts` declared in `.litemcp/suite.json`):** Exports an async builder returning `Record<string, RpcHandler>` for all 19 provider `read` servers mounted by `litemcp serve` at `POST /mcp/<provider>`.
 - **Stdio MCP Servers (`packages/core/run-mcp.ts --tier write`):** Exposes each provider's `write` tools (and opted-in `privileged` tools requiring exact `confirm`).
 - **Canonical Hook CLI:** Each hook script implements `CanonicalHookInput` stdin parsing and `CanonicalHookResult` stdout serialization executed via `litemcp dispatch` / `litemcp hook --from canonical`.
 - **CLI & Template Scripts (`package.json`):** `pnpm run sync`, `pnpm run check`, `pnpm test`, `pnpm run evals`, `pnpm run ci`, `pnpm run templates:test`, `pnpm run validate`.
 
 ## 10. Security
 
-- **Authentication & credential isolation:** Separate `read` vs. `write` CLI credentials configured per provider; `ops-*-read` binds strictly to `127.0.0.1:47821` with `Host`, `Origin`, and `timingSafeEqual` Bearer checks enforced by `litemcp serve`.
+- **Authentication & credential isolation:** Separate `read` vs. `write` CLI credentials configured per provider (`ops-msgraph` authenticates directly via OAuth2 v2 PKCE + rolling refresh tokens in `0600` `~/.ops/msgraph/connections.json` with single-flight disk re-read locking); `ops-*-read` binds strictly to `127.0.0.1:47821` with `Host`, `Origin`, and `timingSafeEqual` Bearer checks enforced by `litemcp serve`.
 - **Defense in depth:**
   1. `beforePrompt` & `beforeMcp` / `beforeShell` secret scanners block credentials before prompt or tool dispatch.
   2. Provider allowlists (`scope.owners`, `allowedTeams`, `allowedRegions`, `allowedAccounts`, `allowedRecipientDomains`) reject out-of-scope targets server-side even on harnesses without hooks.
@@ -291,18 +293,19 @@ erDiagram
 
 - **Structured stderr logs:** `packages/core/logger.ts` logs `<ISO-timestamp> [LEVEL] [component] message` to `stderr`, reserving `stdout` for MCP JSON-RPC and canonical hook responses.
 - **Audit trail:** Every MCP invocation and non-allow hook decision records redacted metadata in `~/.ops/audit/YYYY-MM-DD.jsonl`, summarized via `control_audit`.
+- **Suite feedback & triage:** `ops-control` records redacted, home-path-scrubbed, deduplicated local reports in `~/.ops/feedback/reports.json` (`control_report`, `control_reports`, `control_report_update`, `ops reports`) with untrusted-data notices so the `suite-maintainer` agent (`suite-maintainer` skill) verifies claims against code, audit logs, and tests before acting.
 
 | SLI | SLO | Window | Alert | Runbook |
 | --- | --- | --- | --- | --- |
 | Full suite CI pass rate | 100% pass across Ubuntu and Windows | Per PR/push | `CiSuiteVerifyFailed` | [CI triage](docs/runbook.md#monitoring-and-alerts) |
-| Canonical schema sync | 100% of 24 plugins pass `.litemcp/` & `sync-core` checks | Per commit | `CanonicalSchemaDrift` | [Schema resync](docs/runbook.md#monitoring-and-alerts) |
-| Read hub health rate | `200 OK` on `/health` with all 18 read routes | On `litemcp doctor` | `ReadHubUnavailable` | [Hub recovery](docs/runbook.md#monitoring-and-alerts) |
+| Canonical schema sync | 100% of 25 plugins pass `.litemcp/` & `sync-core` checks | Per commit | `CanonicalSchemaDrift` | [Schema resync](docs/runbook.md#monitoring-and-alerts) |
+| Read hub health rate | `200 OK` on `/health` with all 19 read routes | On `litemcp doctor` | `ReadHubUnavailable` | [Hub recovery](docs/runbook.md#monitoring-and-alerts) |
 | Hook fail-closed false crash rate | 0 unhandled hook crashes | Weekly | `GuardrailFailClosedTrip` | [Hook triage](docs/runbook.md#monitoring-and-alerts) |
 | Provider credential readiness | Valid `*_whoami` response on active providers | Pre-session | `ProviderAuthExpired` | [Re-auth](docs/runbook.md#monitoring-and-alerts) |
 
 ## 12. Scalability and performance
 
-- **Single-process shared read hub:** Consolidating all 18 read servers into `hub.entry` hosted by `litemcp serve` reduces workstation memory from `18 * N_harnesses` Node processes to 1 shared HTTP process.
+- **Single-process shared read hub:** Consolidating all 19 read servers into `hub.entry` hosted by `litemcp serve` reduces workstation memory from `19 * N_harnesses` Node processes to 1 shared HTTP process.
 - **Multiplexed hook dispatch:** Compiling with `litemcp compile --multiplex` replaces up to ~20 subprocess spawns per tool event with 1 `litemcp dispatch` invocation filtered in-memory before spawning matching scripts (`concurrency: 4`).
 - **Cached compiled target directories:** Harnesses read static compiled bundles with zero network fetches at startup.
 

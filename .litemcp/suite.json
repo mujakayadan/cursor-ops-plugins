@@ -101,6 +101,10 @@
     {
       "name": "ops-fs",
       "source": "./plugins/ops-fs"
+    },
+    {
+      "name": "ops-bitwarden",
+      "source": "./plugins/ops-bitwarden"
     }
   ],
   "hub": {

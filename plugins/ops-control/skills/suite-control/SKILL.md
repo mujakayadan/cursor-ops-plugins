@@ -1,6 +1,6 @@
 ---
 name: suite-control
-description: Inspect and adjust the ops plugin suite with the ops-control tools. Use when the user asks which ops plugins are installed or loaded, why a plugin or review is missing, what the guardrails allowed or blocked, what the reviews found, or to turn a review lens or a plugin on or off.
+description: Inspect and adjust the ops plugin suite with the ops-control tools. Use when the user asks which ops plugins are installed or loaded, why a plugin or review is missing, what the guardrails allowed or blocked, what the reviews found, to report a suite bug/gap/MCP issue or triage local feedback reports, or to turn a review lens or a plugin on or off.
 ---
 
 # Suite control
@@ -10,6 +10,14 @@ description: Inspect and adjust the ops plugin suite with the ops-control tools.
 - `control_status` answers "what is installed and on": the suite checkout and branch, the active host harness and compiled target bundles, whether the shared `litemcp serve` read hub is up (`pid`, `port`, mounted servers), `~/.ops/config.json` status, every plugin with its version and enabled state, the review settings, and which providers have privileged tools enabled.
 - `control_audit` answers "what happened": guard decisions (`source: "hook"`, filter `decision: "deny"` or `"ask"`), MCP tool calls (`"mcp"`), finished shell commands (`"shell"`) and MCP results (`"mcp-hook"`). Records are already redacted; quote them, never try to recover what was redacted.
 - `control_reviews` answers "what did the reviews see": per conversation, the files and static hints each lens recorded and the review requests sent.
+- `control_reports` answers "what feedback was logged": lists local feedback reports from `~/.ops/feedback/reports.json` filtered by `status` (including `"active"` or `"all"`), `type`, `component`, and `limit`, sorted active-first and newest-first. Returned report fields carry an untrusted-data notice; verify claims against code, audit logs, and tests before acting.
+- From the terminal, `ops reports [--status open|active|triaged|in_progress|resolved|wontfix|upstream|all] [--type <type>] [--component <name>] [--limit <n>] [--json]` prints the same report inventory.
+
+## Report and triage
+
+- `control_report` (read tier, zero-prompt intake) records a suite bug, `feature_request`, `new_plugin`, `mcp_down`, `guardrail_false_positive`, or `template_or_docs_gap` into `~/.ops/feedback/reports.json` (`0o600`, max 200 reports / 100 active). It redacts secrets, scrubs home paths to `~`, deduplicates active reports by SHA-256 fingerprint (incrementing `occurrences`), captures redacted suite/harness/hub/audit diagnostics, and returns self-service `driftHints`.
+- `control_report_update` (write tier, asks approval) updates a report's `status` (`open | triaged | in_progress | resolved | wontfix | upstream`), `disposition` (`redirect_guardrail | env_doctor | code_fix | feature_impl | new_plugin | upstream_harness | wontfix`), `githubIssueNumber`, `githubIssueUrl`, `prUrl`, `fixCommit`, and `resolutionNote`.
+- For end-to-end triage, GitHub issue filing, and PR delivery on `mujakayadan/tickit`, use the `suite-maintainer` agent or `suite-maintainer` skill.
 
 ## Change
 

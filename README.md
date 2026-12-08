@@ -20,9 +20,9 @@
 
 # tickit
 
-Canonical agentic toolkit compiled via `litemcp`. Author 24 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
+Canonical agentic toolkit compiled via `litemcp`. Author 25 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
 
-[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 24-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
+[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 25-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
 
 | Layer | What it is | Where |
 |---|---|---|
@@ -34,10 +34,10 @@ Canonical agentic toolkit compiled via `litemcp`. Author 24 modular plugins once
 
 ## What's inside
 
-- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-inhouse`, `ops-yarba`, and `ops-rea` (pinned `rea-agents` MCP bridge).
+- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-bitwarden`, `ops-inhouse`, `ops-yarba`, and `ops-rea` (pinned `rea-agents` MCP bridge).
 - **Scaffolding and architecture:** `ops-scaffold` generates Python, TypeScript, and Java projects from Copier templates ([Scaffolders](#scaffolders)); `ops-architecture` writes `ARCHITECTURE.md`, ADRs, `docs/runbook.md`, `TODO.md`, and cloud icon diagrams ([Architecture and delivery plans](#architecture-and-delivery-plans)).
 - **Diagram and paper authoring:** `ops-mermaid` and `ops-latex` render Mermaid diagrams, LaTeX documents, and TikZ figures with local preview PNGs ([Authoring](#authoring-mermaid-and-latex)).
-- **Guardrails and control plane:** `ops-core` enforces secret blocking, [safety guardrails](#safety-guardrails), third-party MCP policies, audit logging, and the operating-model rule; `ops-control` inspects suite status, audits, reviews, enabled plugins, and user profiles ([Suite control](#suite-control)).
+- **Guardrails and control plane:** `ops-core` enforces secret blocking, [safety guardrails](#safety-guardrails), third-party MCP policies, audit logging, and the operating-model rule; `ops-control` inspects suite status, audits, reviews, enabled plugins, user profiles, and feedback reports, and ships the `suite-maintainer` agent and workflow ([Suite control](#suite-control)).
 - **Automatic code review:** `ops-security`, `ops-performance`, `ops-standards`, and `ops-docs` record edits and prompt targeted turn-end reviews ([Automatic code review](#automatic-code-review)).
 - **Knowledge, research, and routing:** `ops-memory` keeps a scoped knowledge graph, `ops-fs` maintains a local SQLite + FTS5 filesystem tree index, `ops-oss` vets open-source packages and repos, `ops-research` searches OpenAlex, arXiv, and Semantic Scholar, and `ops-models` advises on model and effort selection.
 
@@ -75,13 +75,13 @@ Install **Git**, **Node.js `>= 24`**, **pnpm**, and **`litemcp`**, then clone `t
 git clone https://github.com/mujakayadan/tickit.git ~/code/tickit
 cd ~/code/tickit
 
-# Inspect the canonical suite manifest and all 24 plugins
+# Inspect the canonical suite manifest and all 25 plugins
 litemcp inspect .
 
 # Initialize ~/.ops/ (config.json, 0600 serve.token, OPS_MCP_TOKEN, ops launcher)
 node scripts/ops.ts install
 
-# Install missing provider CLIs (gh, doctl, aws, vercel, m365, mermaid-cli, uv, ...)
+# Install missing provider CLIs (gh, doctl, aws, vercel, mermaid-cli, uv, ...)
 ops setup --yes
 ```
 
@@ -200,10 +200,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/runbook.md](docs/runbook.md) fo
 ## Repository layout
 
 ```text
-.litemcp/suite.json              # canonical 24-plugin suite manifest + hub.entry
+.litemcp/suite.json              # canonical 25-plugin suite manifest + hub.entry
 packages/core/                   # shared core (vendored into plugins/*/lib/core/)
 plugins/
   ops-core/                      # cross-cutting guardrails, rules, skills, ops-investigator
+  ops-control/                   # suite control, audit/review queries, feedback intake, suite-maintainer
   ops-<name>/                    # one plugin; .litemcp/suite.json is the inventory
     .litemcp/plugin.json         # canonical plugin metadata
     provider.ts                  # tools, shell rules, setup recipes, onboarding
@@ -272,11 +273,11 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 
 ### Microsoft 365 (`ops-msgraph`)
 
-`ops-msgraph` acts on Outlook mail, calendars, and Microsoft Teams via the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`).
-- **Read:** identity, mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and messages.
-- **Write (always approved):** send, draft (up to 10 attachments, 25 MB each; Graph upload sessions above 3 MB; `msgraph_mail_attach`), reply, forward, move, mark mail; create, update, respond to, and cancel events; post Teams chat/channel messages and thread replies. Nothing hard-deletes.
-- **Accounts:** `node plugins/ops-msgraph/login-browser.ts --connectionName <email>` per account (suite MSAL v2 browser flow supporting both personal MSA and work/school; Teams requires work/school). `msgraph_connection_use` switches active connections.
-- **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences recipients, and message/event bodies are treated as untrusted data. See `msgraph-setup` and `m365-assistant`.
+`ops-msgraph` calls the Microsoft Graph REST API v1.0 directly over Node `fetch()` with OAuth2 v2 PKCE (`S256`) and rolling 90-day refresh tokens (`offline_access`) stored in `~/.ops/msgraph/connections.json` (`mode 0600`).
+- **Read:** identity (`msgraph_whoami`, `msgraph_connection_list`), mail list/get/folders, people search, calendars, events (recurrences expanded), meeting-time suggestions, joined teams, channels, chats, and messages.
+- **Write (always approved):** send, draft (up to 10 attachments, 25 MB each; Graph upload sessions above 3 MB; `msgraph_mail_attach`), reply, forward, move, mark mail; create, update, respond to, and cancel events; post Teams chat/channel messages and thread replies; `msgraph_connection_use` to switch active connections. Nothing hard-deletes.
+- **Accounts:** `ops msgraph login` (or `node plugins/ops-msgraph/login-browser.ts`) per account (pure-Node PKCE browser flow by default or `--authType deviceCode` fallback; supports both personal MSA and work/school; Teams requires work/school) and `ops msgraph status` to check readiness. `msgraph_connection_use` or `providers.msgraph.account` selects the active account.
+- **Guards:** `providers.msgraph.scope.allowedRecipientDomains` fences recipients, `providers.msgraph.scope.allowedRoots` fences attachments (with `~/.ops` always blocked), `secret-file-read` blocks shell reads under `~/.ops/msgraph/`, and message/event bodies are treated as untrusted data. See `msgraph-setup` and `m365-assistant`.
 
 ### Google (`ops-google`)
 
@@ -285,6 +286,13 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 - **Write (always approved):** send, draft, reply, forward, trash, archive, and mark mail; create, update, respond to, and delete events; create/update/end Meet spaces; create Drive folders, share, and trash files.
 - **Accounts:** `gog auth credentials`, then `gog auth add you@example.com --services gmail,calendar,drive,contacts,people,meet`. `providers.google.account` or the `account` parameter selects a mailbox.
 - **Guards:** `providers.google.scope.allowedRecipientDomains` fences Gmail, invitations, and Drive shares. See `google-setup` and `google-assistant`.
+
+### Bitwarden (`ops-bitwarden`)
+
+`ops-bitwarden` interacts with Bitwarden vaults through the [Bitwarden CLI](https://bitwarden.com/help/cli/) (`bw`) using `BW_SESSION` from the host `process.env` only.
+- **Read (metadata only):** vault status (`bitwarden_status`, `bitwarden_whoami`), folders, organization collections, item search, and item metadata (`id`, `name`, `type`, `folderId`, `organizationId`, `collectionIds`, `username`, `uris`, custom field names/types, presence flags, and dates). Passwords, TOTP seeds, notes, cards, identities, SSH keys, password history, and custom field values are stripped before returning.
+- **Write (blind secret broker, always approved):** `bitwarden_sync`, `bitwarden_inject_env` (writes mapped fields into `.env` files at `0o600` with typed `confirm: "inject:<basename>"`, returning only path and written key names), `bitwarden_create_login`, and `bitwarden_rotate_password` (generates 20–128 char passwords in Node with typed `confirm: "rotate:<id>"`, never returning plaintext secrets).
+- **Guards:** `providers.bitwarden.scope.allowedRoots` fences `.env` targets, and `beforeShell` denies secret-printing `bw` commands (`bw get password|totp|notes|exposed|exposure|item|attachment`, `bw list items`, `bw export`, `bw unlock --raw`, `bw serve`, `--session`). See `bitwarden-setup` and `bitwarden-vault-ops`.
 
 ### YARBA, REA, and Inhouse (`ops-yarba`, `ops-rea`, `ops-inhouse`)
 
@@ -309,7 +317,7 @@ Install any combination of `ops-security`, `ops-performance`, `ops-standards`, a
 
 ## Suite control
 
-`ops-control` manages suite state through `ops-control-read` and `ops-control-write`:
+`ops-control` manages suite state and feedback intake through `ops-control-read` and `ops-control-write` (10 tools: 6 read, 4 write):
 
 | Tool | Tier | What it does |
 |---|---|---|
@@ -320,8 +328,11 @@ Install any combination of `ops-security`, `ops-performance`, `ops-standards`, a
 | `control_plugin_set` | write | Enable or disable plugins (`suite.disabledPlugins`); recompile harness bundles or reload session to apply |
 | `control_profile_get` | read | User expertise level, role, and standing preferences |
 | `control_profile_set` | write | Save expertise level, role, and preferences to `~/.ops/profile.json` |
+| `control_report` | read | Submit a redacted, home-path-scrubbed feedback report (`~/.ops/feedback/reports.json`, SHA-256 fingerprint dedup) with live diagnostics and self-service `driftHints` |
+| `control_reports` | read | List local feedback reports filtered by `status`, `type`, `component`, and `limit` with an untrusted-data notice |
+| `control_report_update` | write | Update report `status`, `disposition`, linked GitHub issue/PR URLs, `fixCommit`, and `resolutionNote` |
 
-`ops-control` edits only `review` and `suite` in `~/.ops/config.json` and `~/.ops/profile.json`. Guardrail overrides, `allowPrivileged`, credentials, scopes, and third-party MCP policies stay user-managed.
+`ops-control` edits only `review` and `suite` in `~/.ops/config.json`, `~/.ops/profile.json`, and `~/.ops/feedback/reports.json`. Guardrail overrides, `allowPrivileged`, credentials, scopes, and third-party MCP policies stay user-managed. Project agents call `control_report` once when hitting suite bugs, gaps, MCP outages, or guardrail issues; the `suite-maintainer` agent (`suite-maintainer` skill) verifies claims against code, audit logs, and tests, files clean `mujakayadan/tickit` GitHub issues, lands PRs to `dev`, and updates report triage state.
 
 ## User profile, memory, filesystem, and research
 
@@ -396,6 +407,8 @@ Run `pnpm run templates:test` before pushing template changes to render every pr
 | `ops doctor [--dir <compiled-dir>] [--json]` | Checks Node `>= 24`, `litemcp`, `OPS_MCP_TOKEN`, read hub `/health`, optional compiled bundle, config, and sign-in per tier |
 | `ops serve [--background\|--stop\|--restart]` | Starts, checks, or stops `litemcp serve --config <suite> --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token` |
 | `ops worktree add\|list\|remove ...` | Manages linked worktrees under `$OPS_WORKTREE_ROOT` (or OS temp directory) |
+| `ops reports [--status ...] [--type ...] [--component <name>] [--limit <n>] [--json]` | Lists local suite feedback reports from `~/.ops/feedback/reports.json` |
+| `ops fs status\|refresh [--semantic] [--limit <n>]` | Inspects or incrementally refreshes the `ops-fs` SQLite index and logs runs to `~/.ops/fs/refresh.log` |
 | `ops install [--to <harness>] [--out <dir>] [--no-user-env]` / `ops uninstall` | Sets up `~/.ops/`, `ops` launcher, `serve.token`, `OPS_MCP_TOKEN`, and compiles target harness bundles |
 
 ### `litemcp` commands
@@ -441,8 +454,9 @@ See [config.example.json](config.example.json) for defaults.
 | `providers.digitalocean.scope.protectedTags` | `["production"]` | Tags protected from privileged actions |
 | `providers.scaffold.source` / `ref` | repo GitHub URL / latest tag | Copier template source and ref |
 | `providers.scaffold.scope.allowedRoots` | `[]` (anywhere) | Allowed parent folders for new projects |
-| `providers.msgraph.scope.allowedRecipientDomains` / `timeZone` | `[]` / `null` | Allowed mail/calendar domains and default time zone |
+| `providers.msgraph.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed mail/calendar domains, preferred connection, and default time zone |
 | `providers.google.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed Gmail/Drive/Calendar domains, default account, and time zone |
+| `providers.bitwarden.scope.allowedRoots` | `[]` (anywhere) | Allowed target directories for `bitwarden_inject_env` `.env` writes |
 | `providers.mermaid.browserPath` / `providers.latex.engine` | `null` | Browser executable for Mermaid and default TeX engine |
 | `providers.{mermaid,latex}.scope.allowedRoots` | `[]` (anywhere) | Allowed read/write roots for rendered assets |
 | `thirdPartyMcp.{read,write,privileged,unknown}` | allow / ask / ask / allow | Policy for third-party MCP servers plus `serverOverrides` |

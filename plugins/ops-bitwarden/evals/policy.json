@@ -1,0 +1,218 @@
+[
+  {
+    "name": "status read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-read",
+      "mcpTool": "bitwarden_status",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "search items metadata allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-read",
+      "mcpTool": "bitwarden_search_items",
+      "toolInput": "{\"search\":\"prod\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "get item metadata allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-read",
+      "mcpTool": "bitwarden_get_item_metadata",
+      "toolInput": "{\"id\":\"11111111-1111-4111-8111-111111111111\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "write tool on read server denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-read",
+      "mcpTool": "bitwarden_inject_env",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "sync vault asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-write",
+      "mcpTool": "bitwarden_sync",
+      "toolInput": "{\"force\":false}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "inject env asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-write",
+      "mcpTool": "bitwarden_inject_env",
+      "toolInput": "{\"targetPath\":\"${TMP}/.env\",\"mappings\":[{\"envKey\":\"API_KEY\",\"itemId\":\"11111111-1111-4111-8111-111111111111\",\"source\":\"password\"}],\"confirm\":\"inject:.env\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "create login asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-write",
+      "mcpTool": "bitwarden_create_login",
+      "toolInput": "{\"name\":\"staging-db\",\"username\":\"svc\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "rotate password asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-bitwarden-write",
+      "mcpTool": "bitwarden_rotate_password",
+      "toolInput": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"confirm\":\"rotate:11111111-1111-4111-8111-111111111111\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "bw get password denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw get password github-token"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw get totp denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw get totp github-token"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw get notes denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw get notes api-keys"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw get item denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw get item 11111111-1111-4111-8111-111111111111"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw list items denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw list items --search prod"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw export denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw export --format json"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw unlock --raw denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw unlock --raw"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw serve denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw serve --port 8087"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw --session flag denied",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw list folders --session fake-session-value"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "bw sync asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw sync"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "bw status allowed",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw status"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "bw list folders allowed",
+    "event": "beforeShell",
+    "input": {
+      "command": "bw list folders"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  }
+]

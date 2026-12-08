@@ -44,7 +44,7 @@ litemcp doctor --dir ~/.gemini/config/plugins --probe-url http://127.0.0.1:47821
 
 - `~/.ops/config.json`: Stores provider scopes (`owners`, `allowedTeams`, `allowedRegions`, `allowedAccounts`, `allowedRecipientDomains`), active/disabled plugin lists, user profile, and shell guardrail overrides (tamper rules cannot be overridden). Never contains raw API tokens.
 - `~/.ops/serve.token`: Owner-only (`0600`) loopback Bearer secret securing `127.0.0.1:47821`. Rotate by stopping `litemcp serve` (`POST /shutdown`), deleting `~/.ops/serve.token`, restarting `litemcp serve --config ~/code/tickit --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token`, and setting `OPS_MCP_TOKEN` if exported explicitly.
-- Provider identities (`gh auth login`, `vercel login`, `aws sso login`, `doctl auth init`, `m365`, `gog`) live solely in each provider CLI's native credential store on the host—never in `mcp.json`, prompts, git, or audit logs.
+- Provider identities (`gh auth login`, `vercel login`, `aws sso login`, `doctl auth init`, `ops msgraph login`, `gog`) live solely in each provider's local credential store on the host (`0600` `~/.ops/msgraph/connections.json` for `ops-msgraph`)—never in `mcp.json`, prompts, git, or audit logs.
 
 ## Monitoring and alerts
 

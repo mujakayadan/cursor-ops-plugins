@@ -1,0 +1,16 @@
+{
+  "name": "ops-bitwarden",
+  "displayName": "Ops: Bitwarden",
+  "version": "1.13.0",
+  "description": "Bitwarden vault operations with metadata-only read tools, blind secret broker writes, and bw shell guardrails.",
+  "author": {
+    "name": "Muja Kayadan"
+  },
+  "license": "MIT",
+  "keywords": [
+    "bitwarden",
+    "secrets",
+    "vault"
+  ],
+  "category": "developer-tools"
+}

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, it } from "vitest";
 import { evaluateShell } from "../packages/core/policy.ts";
 import type { Decision, ShellRule } from "../packages/core/types.ts";
@@ -79,6 +79,14 @@ describe("guardrail command handling", () => {
       assert.ok(EXEC_TOOL.test(name), name);
     for (const name of ["list_projects", "get_deployment", "create_issue"])
       assert.ok(!EXEC_TOOL.test(name), name);
+  });
+  it("asks before reading ~/.ops/msgraph/ secret files while allowing ops msgraph CLI", () => {
+    assert.equal(decide("cat ~/.ops/msgraph/connections.json"), "ask");
+    assert.equal(decide("Get-Content $HOME/.ops/msgraph/connections.json"), "ask");
+    assert.equal(decide(String.raw`type C:\Users\demo\.ops\msgraph\connections.json`), "ask");
+    assert.equal(decide("Copy-Item ~/.ops/msgraph/connections.json /tmp/out.json"), "ask");
+    assert.equal(decide("ops msgraph status"), "allow");
+    assert.equal(decide("ops msgraph login --no-open"), "allow");
   });
 });
 
@@ -160,6 +168,64 @@ describe("gitops branch guardrails", () => {
     } finally {
       rmSync(envRepo, { recursive: true, force: true });
       rmSync(featRepo, { recursive: true, force: true });
+    }
+  });
+  it("expands known env vars in cd, Set-Location, Push-Location, and -C paths", () => {
+    const parent = mkdtempSync(join(tmpdir(), "ops-gitops-envvars-"));
+    const envRepo = join(parent, "env-repo");
+    const featRepo = join(parent, "feat-repo");
+    const prevTmp = process.env.OPS_TEST_TMP;
+    const prevFeat = process.env.OPS_TEST_WT;
+    const prevEnv = process.env.OPS_TEST_ENV;
+    try {
+      for (const dir of [envRepo, featRepo]) mkdirSync(dir, { recursive: true });
+      git(envRepo, "init", "-q", "-b", "main");
+      git(envRepo, "commit", "-q", "--allow-empty", "-m", "init");
+      git(featRepo, "init", "-q", "-b", "t/feat/wt");
+      git(featRepo, "commit", "-q", "--allow-empty", "-m", "init");
+
+      process.env.OPS_TEST_TMP = parent;
+      process.env.OPS_TEST_WT = featRepo;
+      process.env.OPS_TEST_ENV = envRepo;
+
+      // PowerShell $env:VAR (quoted and unquoted) and relative subdir off env var resolve to featRepo.
+      assert.equal(
+        decideIn(
+          envRepo,
+          'cd "$env:OPS_TEST_WT"; git commit -m "feat: ok"; git push -u origin t/feat/wt',
+        ),
+        "allow",
+      );
+      assert.equal(decideIn(envRepo, 'cd $env:OPS_TEST_WT; git commit -m "feat: ok"'), "allow");
+      assert.equal(
+        decideIn(envRepo, `cd "$env:OPS_TEST_TMP${sep}feat-repo"; git commit -m "feat: ok"`),
+        "allow",
+      );
+      // Cmd %VAR%, POSIX $VAR/${VAR}, and -LiteralPath also resolve.
+      assert.equal(decideIn(envRepo, 'cd "%OPS_TEST_WT%" && git commit -m "feat: ok"'), "allow");
+      assert.equal(
+        decideIn(envRepo, 'Set-Location -LiteralPath "${OPS_TEST_WT}"; git push'),
+        "allow",
+      );
+      assert.equal(decideIn(envRepo, 'git -C "$OPS_TEST_WT" commit -m "feat: ok"'), "allow");
+
+      // Env var pointing at an env-branch repo is still denied.
+      assert.equal(decideIn(featRepo, 'cd "$env:OPS_TEST_ENV"; git commit -m "fix: bad"'), "deny");
+      // Single-quoted $env:VAR is not expanded and stays fail-closed.
+      assert.equal(decideIn(envRepo, "cd '$env:OPS_TEST_WT'; git commit -m 'feat: x'"), "deny");
+      // An explicit absolute -C path overrides an earlier unresolvable cd.
+      assert.equal(
+        decideIn(envRepo, `cd "$UNKNOWN_OPS_WT"; git -C "${featRepo}" commit -m "feat: ok"`),
+        "allow",
+      );
+    } finally {
+      if (prevTmp === undefined) delete process.env.OPS_TEST_TMP;
+      else process.env.OPS_TEST_TMP = prevTmp;
+      if (prevFeat === undefined) delete process.env.OPS_TEST_WT;
+      else process.env.OPS_TEST_WT = prevFeat;
+      if (prevEnv === undefined) delete process.env.OPS_TEST_ENV;
+      else process.env.OPS_TEST_ENV = prevEnv;
+      rmSync(parent, { recursive: true, force: true });
     }
   });
   it("honors cwd even when GIT_DIR points at another repo", () => {

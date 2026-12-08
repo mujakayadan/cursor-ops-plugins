@@ -22,8 +22,8 @@ When checks are green, merge. Check with read tools first:
 - `github_pr_view`: not draft, `mergeable` is `MERGEABLE`, `reviewDecision` is not `CHANGES_REQUESTED`. Solo repos need no approving review.
 - `github_pr_checks`: every check passes.
 
-A work pull request into `dev`, `qa`, or `staging` is squash-merged by the agent (`github_pr_merge` method `auto`, or `gh pr merge --squash`). Do not wait for the user. Then remove a linked worktree you created, and delete the local work branch (`gitops-workflow`). Environment branches stay.
+A work pull request into `dev`, `qa`, or `staging` is squash-merged by the agent (`github_pr_merge` method `auto`). Do not wait for the user. Then remove a linked worktree you created, and delete the local work branch (`gitops-workflow`). Environment branches stay.
 
-A pull request into `main` merges only when the user approves `github_pr_merge` (method `auto`) or merges it themselves. Never `gh pr merge` a pull request into `main`.
+A pull request into `main` merges only when the user approves `github_pr_merge` (method `auto`) or merges it themselves.
 
-The tool refuses red or pending checks, work branches into `main`, and squashed promotions. Branch protection is never bypassed. If merge is blocked, report why. Don't look for a workaround, and never fall back to `gh pr merge --admin`.
+The tool refuses red or pending checks, work branches into `main`, and squashed promotions. Branch protection is never bypassed. If merge is blocked, report why without looking for a workaround.

@@ -1,9 +1,9 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
-import { type Dirent, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { latestPluginMtimeMs } from "./paths.ts";
 
 type WorkerProcess = ChildProcessByStdio<Writable, Readable, null>;
 
@@ -24,38 +24,6 @@ if (process.argv.includes("--worker")) {
   const selfPath = fileURLToPath(import.meta.url);
   const pluginRoot = resolve(dirname(selfPath), "..", "..");
   runSupervisor(selfPath, pluginRoot, tier);
-}
-
-/** Return the newest `.ts` / `.json` mtime inside a plugin directory so edits trigger a clean worker reload. */
-function latestPluginMtimeMs(pluginRoot: string): number {
-  let newest = 0;
-  const visit = (dir: string, depth: number): void => {
-    if (depth > 3) return;
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.name === "node_modules" || entry.name === "evals" || entry.name === ".git") {
-        continue;
-      }
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        visit(full, depth + 1);
-      } else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".json"))) {
-        try {
-          const mtime = statSync(full).mtimeMs;
-          if (mtime > newest) newest = mtime;
-        } catch {
-          // Ignore transient unlink during pull/save.
-        }
-      }
-    }
-  };
-  visit(pluginRoot, 0);
-  return newest;
 }
 
 function runSupervisor(selfPath: string, pluginRoot: string, tierName: "read" | "write"): void {
@@ -186,7 +154,7 @@ function runSupervisor(selfPath: string, pluginRoot: string, tierName: "read" | 
     if (method === "initialize") initializeLine = line;
     else if (method === "notifications/initialized") initializedLine = line;
 
-    const shouldCheckReload = method === "tools/call";
+    const shouldCheckReload = method === "tools/call" || method === "tools/list";
     queue = queue.then(async () => {
       const active = await ensureCurrentWorker(shouldCheckReload);
       active.stdin.write(`${line}\n`);

@@ -4,10 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
+import { evaluateShell } from "../packages/core/policy.ts";
 import type { Cli, ProviderConfig, ToolContext } from "../packages/core/types.ts";
 import architecture from "../plugins/ops-architecture/provider.ts";
 import aws, { hideEnvValues } from "../plugins/ops-aws/provider.ts";
+import bitwarden from "../plugins/ops-bitwarden/provider.ts";
 import control from "../plugins/ops-control/provider.ts";
+import { normalizeCommand } from "../plugins/ops-core/hooks/guardrails.ts";
 import digitalocean from "../plugins/ops-digitalocean/provider.ts";
 import fs from "../plugins/ops-fs/provider.ts";
 import github, {
@@ -40,6 +43,7 @@ import latex from "../plugins/ops-latex/provider.ts";
 import memory from "../plugins/ops-memory/provider.ts";
 import mermaid from "../plugins/ops-mermaid/provider.ts";
 import models from "../plugins/ops-models/provider.ts";
+import { buildGraphUrl } from "../plugins/ops-msgraph/client.ts";
 import msgraph, {
   ATTACHMENT_CHUNK_BYTES,
   ATTACHMENT_MAX_BYTES,
@@ -48,7 +52,6 @@ import msgraph, {
   fileAttachments,
   outsideDomains,
   putAttachmentChunks,
-  requestArgs,
   resolveMailAttachments,
   stripHtml,
 } from "../plugins/ops-msgraph/provider.ts";
@@ -78,6 +81,7 @@ const providers = [
   yarba,
   inhouse,
   fs,
+  bitwarden,
 ];
 
 describe("provider list", () => {
@@ -218,47 +222,21 @@ describe("github plan import", () => {
 });
 
 describe("msgraph requests", () => {
-  it("builds m365 request argv with literal OData keys and encoded values", () => {
-    assert.deepEqual(
-      requestArgs({
-        path: "/me/mailFolders/inbox/messages",
-        query: { $top: 5, $filter: "isRead eq false", $search: undefined },
-        headers: { prefer: 'outlook.timezone="UTC"' },
+  it("builds Graph v1.0 URLs with literal OData keys and encoded values", () => {
+    assert.equal(
+      buildGraphUrl("/me/mailFolders/inbox/messages", {
+        $top: 5,
+        $filter: "isRead eq false",
+        $search: undefined,
       }),
-      [
-        "request",
-        "--url",
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=5&$filter=isRead%20eq%20false",
-        "--method",
-        "get",
-        "--prefer",
-        'outlook.timezone="UTC"',
-        "--output",
-        "json",
-      ],
+      "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=5&$filter=isRead%20eq%20false",
     );
-  });
-  it("sends JSON bodies with a content type", () => {
-    const args = requestArgs({ method: "post", path: "/me/sendMail", body: { a: 1 } });
-    assert.deepEqual(args.slice(args.indexOf("--body"), args.indexOf("--body") + 4), [
-      "--body",
-      '{"a":1}',
-      "--content-type",
-      "application/json",
-    ]);
-  });
-  it("points m365 at a body file when the JSON is large", () => {
-    const args = requestArgs({
-      method: "post",
-      path: "/me/sendMail",
-      bodyFile: "C:\\temp\\body.json",
-    });
-    assert.deepEqual(args.slice(args.indexOf("--body"), args.indexOf("--body") + 4), [
-      "--body",
-      "@C:\\temp\\body.json",
-      "--content-type",
-      "application/json",
-    ]);
+    assert.throws(() => buildGraphUrl("me/messages"), /invalid Microsoft Graph path/i);
+    assert.throws(() => buildGraphUrl("/me/../users"), /invalid Microsoft Graph path/i);
+    assert.throws(
+      () => buildGraphUrl("/https://evil.example/v1.0/me"),
+      /invalid Microsoft Graph path/i,
+    );
   });
   it("builds Graph fileAttachments from absolute paths", () => {
     const dir = mkdtempSync(join(tmpdir(), "ops-msgraph-attach-"));
@@ -343,32 +321,71 @@ describe("msgraph requests", () => {
     );
     assert.deepEqual(outsideDomains(["x@anything.io"], { ...pcfg, scope: {} }), []);
   });
-  it("whoami accepts personal accounts, whose status has no connectedAs", async () => {
+  it("whoami accepts personal accounts whose connection has no connectedAs", async () => {
     const whoami = msgraph.tools.find((t) => t.name === "msgraph_whoami");
     assert.ok(whoami);
-    const ctx = (status: unknown) =>
-      ({
-        cli: async (args: string[]) =>
-          args[0] === "status" ? status : { displayName: "Ana", mail: "ana@outlook.com" },
-      }) as unknown as ToolContext;
-    const personal = { connectionName: "personal", connectedAs: "", appTenant: "common" };
-    assert.deepEqual(((await whoami.run({}, ctx(personal))) as { user: unknown }).user, {
-      displayName: "Ana",
-      mail: "ana@outlook.com",
-    });
-    await assert.rejects(
-      async () => whoami.run({}, ctx("Logged out")),
-      /not logged in|msgraph-setup|login-browser/,
-    );
+    const prevHome = process.env.OPS_HOME;
+    const prevFetch = globalThis.fetch;
+    const home = mkdtempSync(join(tmpdir(), "ops-msgraph-whoami-"));
+    process.env.OPS_HOME = home;
+    try {
+      const fakeCtx = {
+        provider: {},
+        cfg: { execution: { timeoutMs: 30_000 } },
+      } as unknown as ToolContext;
+      await assert.rejects(
+        async () => whoami.run({}, fakeCtx),
+        /not signed in|ops msgraph login|msgraph-setup/,
+      );
+
+      mkdirSync(join(home, "msgraph"), { recursive: true });
+      writeFileSync(
+        join(home, "msgraph", "connections.json"),
+        JSON.stringify({
+          version: 1,
+          connections: [
+            {
+              name: "personal",
+              active: true,
+              authType: "browser",
+              appId: "11111111-1111-1111-1111-111111111111",
+              tenant: "common",
+              identityName: "",
+              identityId: "oid-personal",
+              identityTenantId: "",
+              scopes: ["https://graph.microsoft.com/.default", "offline_access"],
+              accessToken: "test-access-token",
+              refreshToken: "test-refresh-token",
+              expiresAt: Date.now() + 3_600_000,
+              updatedAt: Date.now(),
+            },
+          ],
+        }),
+      );
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ displayName: "Ana", mail: "ana@outlook.com" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as unknown as typeof fetch;
+
+      assert.deepEqual(((await whoami.run({}, fakeCtx)) as { user: unknown }).user, {
+        displayName: "Ana",
+        mail: "ana@outlook.com",
+      });
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevHome === undefined) delete process.env.OPS_HOME;
+      else process.env.OPS_HOME = prevHome;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
-  it("aborts hanging m365 device-code prompts", () => {
-    assert.ok(msgraph.cliAbortPatterns?.length);
-    const sample =
-      "To sign in, use a web browser to open the page https://www.microsoft.com/link and enter the code ABCDEFGH to authenticate.";
-    assert.ok(msgraph.cliAbortPatterns?.some((p) => p.re.test(sample)));
-    assert.ok(
-      !msgraph.cliAbortPatterns?.some((p) => p.re.test("see https://www.microsoft.com/link")),
-    );
+  it("configures pure-Node OAuth2 onboarding without m365 CLI", () => {
+    assert.equal(msgraph.bin, "node");
+    assert.equal(msgraph.setup, undefined);
+    assert.equal(msgraph.cliAbortPatterns, undefined);
+    assert.equal(msgraph.shellRules, undefined);
+    assert.equal(msgraph.onboarding?.signIn?.command, "ops msgraph login");
+    assert.equal(msgraph.onboarding?.skill, "msgraph-setup");
   });
   it("flattens Teams HTML to text", () => {
     assert.equal(
@@ -885,5 +902,57 @@ describe("github PR edit, default branch, and merged branch delete", () => {
     assert.deepEqual(replaced, { repo: "acme/app", topics: ["litemcp", "tickit"] });
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0]?.args, ["api", "-X", "PUT", "repos/acme/app/topics", "--input", "-"]);
+  });
+});
+
+describe("ops-github shellRules", () => {
+  const rules = github.shellRules ?? [];
+  const evaluate = (cmd: string) => evaluateShell(normalizeCommand(cmd), rules);
+
+  it("denies raw gh commands covered by ops-github MCP and redirects to MCP tools", () => {
+    for (const cmd of [
+      "gh pr list",
+      "gh pr view",
+      "gh pr create",
+      "gh run list",
+      "gh issue list",
+      "gh release list",
+      "gh search code",
+      "gh api repos/o/r",
+      "gh pr merge --squash",
+    ]) {
+      const res = evaluate(cmd);
+      assert.equal(res.permission, "deny", cmd);
+      const ids = res.matches.map((m) => m.id);
+      assert.ok(ids.includes("gh-use-mcp"), cmd);
+      assert.match(
+        res.matches.find((m) => m.id === "gh-use-mcp")?.reason ?? "",
+        /ops-github MCP tools/,
+        cmd,
+      );
+    }
+
+    const repoDelete = evaluate("gh repo delete");
+    assert.equal(repoDelete.permission, "deny");
+    assert.ok(repoDelete.matches.some((m) => m.id === "gh-repo-delete"));
+
+    const mergeAdmin = evaluate("gh pr merge 12 --admin");
+    assert.equal(mergeAdmin.permission, "deny");
+    assert.ok(mergeAdmin.matches.some((m) => m.id === "gh-merge-admin"));
+  });
+
+  it("allows setup/version checks and keeps secret mutations at ask without gh-use-mcp", () => {
+    for (const cmd of ["gh auth status", "gh --version"]) {
+      const res = evaluate(cmd);
+      assert.equal(res.permission, "allow", cmd);
+      assert.deepEqual(res.matches, [], cmd);
+    }
+
+    const secretSet = evaluate("gh.exe secret set");
+    assert.equal(secretSet.permission, "ask");
+    assert.deepEqual(
+      secretSet.matches.map((m) => m.id),
+      ["gh-secret"],
+    );
   });
 });

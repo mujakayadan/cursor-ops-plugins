@@ -49,6 +49,7 @@ Verification sequence: `uv run ruff format --check . && uv run ruff check . && u
 ## Conventions
 
 - Add dependencies with `uv add <pkg>` (dev: `uv add --dev <pkg>`); remove with `uv remove`. Never use `pip install` or edit `uv.lock` by hand.
+- For PyTorch/CUDA projects, keep one portable `uv.lock` across Linux CI (`uv sync --locked` with default PyPI or a `+cpu` index) and local Windows NVIDIA GPUs (`uv sync --extra gpu` in `.venv`, never ad-hoc temp venvs): declare `gpu = ["torch>=..."]` under `[project.optional-dependencies]`, route Windows wheels in `[tool.uv.sources]` (`torch = [{ index = "pytorch-cu...", marker = "sys_platform == 'win32'" }]`), and add `[[tool.uv.index]]` with `explicit = true` for the matching PyTorch CUDA wheel index.
 - Use built-in generics and `X | None`; annotate every public function.
 - Prefer `pathlib` over `os.path`.
 {%- if profile == "backend" %}

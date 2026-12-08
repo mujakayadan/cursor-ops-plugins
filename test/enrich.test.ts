@@ -235,13 +235,32 @@ describe("packages/core/enrich", () => {
       [{ id: "fail-item", content: "Fallback content here" }],
       SCHEMA,
       {
-        noCache: true,
+        cacheDir,
         resolveBin: (k) => (k === "cursor-agent" ? "/bin/agent" : null),
         runCli: async () => ({ code: 1, stdout: "", stderr: "boom", timedOut: false }),
       },
     );
     assert.equal(failedCliRes.backend, "none");
     assert.equal(failedCliRes.results[0]?.data.summary, "Fallback content here");
+
+    // Failed CLI fallback must not poison the disk cache on retry.
+    const retryRes = await enrichBatch<{ summary: string; tags: string[] }>(
+      [{ id: "fail-item", content: "Fallback content here" }],
+      SCHEMA,
+      {
+        cacheDir,
+        resolveBin: (k) => (k === "cursor-agent" ? "/bin/agent" : null),
+        runCli: async () => ({
+          code: 0,
+          stdout: JSON.stringify({ summary: "Recovered summary", tags: ["recovered"] }),
+          stderr: "",
+          timedOut: false,
+        }),
+      },
+    );
+    assert.equal(retryRes.backend, "cursor-agent");
+    assert.equal(retryRes.results[0]?.cached, false);
+    assert.equal(retryRes.results[0]?.data.summary, "Recovered summary");
   });
 
   it("parses direct single-item and results-map JSON payloads", () => {

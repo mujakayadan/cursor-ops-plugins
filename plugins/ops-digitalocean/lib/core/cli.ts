@@ -47,10 +47,11 @@ function candidates(name: string): string[] {
 /** Locate a package-manager shim's JS or TS entry point so it can run under node without a shell. */
 function shimTarget(shimPath: string): string | null {
   const text = readFileSync(shimPath, "utf8");
-  // pnpm and npm shims launch `<shim dir>/<path>.{js,ts}`; NODE_PATH lines also mention node_modules.
+  // pnpm/npm shims launch `<shim dir>/<path>.{js,ts}`, or an absolute path when linked via `pnpm link --global <dir>`.
   const anchored = text.match(/(?:%~dp0|%dp0%|\$basedir)[\\/]([^"'\s;%$]+?\.[cm]?[jt]s)\b/);
   const loose = text.match(/node_modules[\\/][^"'\s$;]+?\.[cm]?[jt]s/);
-  for (const rel of [anchored?.[1], loose?.[0]]) {
+  const absolute = text.match(/["']((?:[A-Za-z]:[\\/]|\/)[^"'\r\n]+?\.[cm]?[jt]s)["']/);
+  for (const rel of [anchored?.[1], loose?.[0], absolute?.[1]]) {
     if (!rel) continue;
     const target = resolve(dirname(shimPath), rel);
     if (existsSync(target)) return target;

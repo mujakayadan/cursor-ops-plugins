@@ -1,4 +1,5 @@
 import {
+  type Dirent,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -86,4 +87,36 @@ export function previewDir(providerId: string): string {
     }
   }
   return mkdtempSync(join(base, "r-"));
+}
+
+/** Return the newest `.ts` / `.json` mtime inside a plugin directory so edits trigger a clean worker reload. */
+export function latestPluginMtimeMs(pluginRoot: string): number {
+  let newest = 0;
+  const visit = (dir: string, depth: number): void => {
+    if (depth > 3) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === "evals" || entry.name === ".git") {
+        continue;
+      }
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(full, depth + 1);
+      } else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".json"))) {
+        try {
+          const mtime = statSync(full).mtimeMs;
+          if (mtime > newest) newest = mtime;
+        } catch {
+          // Ignore transient unlink during pull/save.
+        }
+      }
+    }
+  };
+  visit(pluginRoot, 0);
+  return newest;
 }
