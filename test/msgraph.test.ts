@@ -21,6 +21,7 @@ import {
   type MsgraphConnection,
   type MsgraphConnectionsStore,
   msgraphStorePath,
+  normalizeOAuthScopes,
   readConnectionsStore,
   refreshConnectionToken,
   resolveAppId,
@@ -468,6 +469,77 @@ describe("ops-msgraph silent refresh, single-flight concurrency, and cross-proce
     assert.equal(tokenCalls, 0);
     assert.equal(conn.accessToken, "at-already-refreshed-on-disk");
     assert.equal(conn.refreshToken, "rt-already-refreshed-on-disk");
+  });
+
+  it("strips .default when combined with resource scopes so refresh avoids AADSTS70011", async () => {
+    assert.deepEqual(
+      normalizeOAuthScopes([
+        "https://graph.microsoft.com/.default",
+        "openid",
+        "profile",
+        "offline_access",
+      ]),
+      ["https://graph.microsoft.com/.default", "openid", "profile", "offline_access"],
+    );
+    assert.deepEqual(
+      normalizeOAuthScopes([
+        "https://graph.microsoft.com/.default",
+        "openid",
+        "profile",
+        "https://graph.microsoft.com/User.Read",
+        "https://graph.microsoft.com/Mail.ReadWrite",
+      ]),
+      [
+        "openid",
+        "profile",
+        "https://graph.microsoft.com/User.Read",
+        "https://graph.microsoft.com/Mail.ReadWrite",
+        "offline_access",
+      ],
+    );
+
+    const home = makeTempDir();
+    const env: NodeJS.ProcessEnv = { OPS_HOME: home };
+    const now = 1_750_000_000_000;
+    seedStore(env, [
+      makeConnection({
+        name: "user@outlook.com",
+        scopes: [
+          "https://graph.microsoft.com/.default",
+          "openid",
+          "profile",
+          "https://graph.microsoft.com/User.Read",
+        ],
+        accessToken: "at-expired",
+        refreshToken: "rt-1",
+        expiresAt: now - 60_000,
+      }),
+    ]);
+
+    let sentScope = "";
+    const conn = await refreshConnectionToken("user@outlook.com", {
+      env,
+      nowMs: () => now,
+      fetchImpl: async (_url, init) => {
+        const body = new URLSearchParams(String(init?.body ?? ""));
+        sentScope = body.get("scope") ?? "";
+        return jsonResponse({
+          access_token: "at-fresh",
+          refresh_token: "rt-fresh",
+          expires_in: 3600,
+          scope:
+            "https://graph.microsoft.com/.default openid profile https://graph.microsoft.com/User.Read",
+        });
+      },
+    });
+
+    const sentParts = sentScope.split(" ");
+    assert.ok(!sentParts.includes("https://graph.microsoft.com/.default"));
+    assert.ok(sentParts.includes("https://graph.microsoft.com/User.Read"));
+    assert.ok(sentParts.includes("offline_access"));
+    assert.equal(conn.accessToken, "at-fresh");
+    assert.equal(conn.refreshToken, "rt-fresh");
+    assert.ok(!conn.scopes.includes("https://graph.microsoft.com/.default"));
   });
 
   it("recovers from an invalid_grant race when another process rotated the token on disk", async () => {
