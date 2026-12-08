@@ -28,6 +28,24 @@ export const DEFAULT_SCOPES = [
   "profile",
   "offline_access",
 ] as const;
+const OIDC_SCOPES = new Set(["openid", "profile", "email", "offline_access"]);
+
+/**
+ * Strip `/.default` when resource-specific scopes are also present.
+ * Microsoft's `/token` response echoes both, and sending both on `refresh_token`
+ * fails with AADSTS70011.
+ */
+export function normalizeOAuthScopes(scopes: readonly string[]): string[] {
+  const unique = [...new Set(scopes.map((s) => s.trim()).filter(Boolean))];
+  if (unique.length === 0) return [...DEFAULT_SCOPES];
+  const isDefault = (s: string) => s === ".default" || s.endsWith("/.default");
+  const hasDefault = unique.some(isDefault);
+  const hasSpecific = unique.some((s) => !isDefault(s) && !OIDC_SCOPES.has(s));
+  if (!hasDefault || !hasSpecific) return unique;
+  const filtered = unique.filter((s) => !isDefault(s));
+  if (!filtered.includes("offline_access")) filtered.push("offline_access");
+  return filtered;
+}
 
 export const TOKEN_EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 export const TOKEN_TIMEOUT_MS = 15_000;
@@ -221,9 +239,11 @@ function normalizeConnection(raw: unknown): MsgraphConnection | null {
   if (!name || !appId || (!accessToken && !refreshToken)) return null;
   const authType: MsgraphAuthType = raw.authType === "deviceCode" ? "deviceCode" : "browser";
   const tenant = normalizeTenant(strOrEmpty(raw.tenant) || DEFAULT_TENANT);
-  const scopes = Array.isArray(raw.scopes)
-    ? raw.scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-    : [...DEFAULT_SCOPES];
+  const scopes = normalizeOAuthScopes(
+    Array.isArray(raw.scopes)
+      ? raw.scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      : [...DEFAULT_SCOPES],
+  );
   return {
     name,
     active: raw.active === true,
@@ -233,7 +253,7 @@ function normalizeConnection(raw: unknown): MsgraphConnection | null {
     identityName: strOrEmpty(raw.identityName),
     identityId: strOrEmpty(raw.identityId),
     identityTenantId: strOrEmpty(raw.identityTenantId),
-    scopes: scopes.length > 0 ? scopes : [...DEFAULT_SCOPES],
+    scopes,
     accessToken,
     refreshToken,
     expiresAt: finiteNumber(raw.expiresAt, 0),
@@ -819,9 +839,9 @@ async function buildConnectionFromTokenResponse(params: {
     );
   }
   const expiresIn = finiteNumber(params.token.expires_in, 3600);
-  const grantedScopes = params.token.scope
-    ? params.token.scope.split(/\s+/).filter(Boolean)
-    : [...params.scopes];
+  const grantedScopes = normalizeOAuthScopes(
+    params.token.scope ? params.token.scope.split(/\s+/).filter(Boolean) : [...params.scopes],
+  );
 
   return {
     name,
@@ -1147,7 +1167,9 @@ export async function refreshConnectionToken(
     }
 
     const usedRefreshToken = current.refreshToken;
-    const scopes = current.scopes.length > 0 ? current.scopes : [...DEFAULT_SCOPES];
+    const scopes = normalizeOAuthScopes(
+      current.scopes.length > 0 ? current.scopes : [...DEFAULT_SCOPES],
+    );
     const tokenRes = await postTokenEndpoint(
       current.tenant,
       {
@@ -1185,9 +1207,9 @@ export async function refreshConnectionToken(
     const updatedAt = nowMs();
     const expiresInSec = finiteNumber(tokenRes.data.expires_in, 3600);
     const rotatedRefresh = tokenRes.data.refresh_token?.trim() || usedRefreshToken;
-    const grantedScopes = tokenRes.data.scope
-      ? tokenRes.data.scope.split(/\s+/).filter(Boolean)
-      : scopes;
+    const grantedScopes = normalizeOAuthScopes(
+      tokenRes.data.scope ? tokenRes.data.scope.split(/\s+/).filter(Boolean) : scopes,
+    );
 
     // Re-read before writing so concurrent connection switches/adds are preserved.
     const freshStore = readConnectionsStore(env);
