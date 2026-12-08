@@ -127,7 +127,7 @@ flowchart TB
     hubmod["In-Process Read Hub Module<br/>[hub.entry -> litemcp serve]"]
     writemcp["Per-Harness Stdio Write MCP<br/>[lib/core/run-mcp.ts --tier write]"]
     copier["Copier Templates<br/>[templates/python, typescript, java]"]
-    opsdir[("Local State & Audit<br/>[~/.ops/config.json, token, audit]")]
+    opsdir[("Local State & Audit<br/>[~/.ops/config.json, token, audit, feedback]")]
   end
 
   core -->|"Vendored into every plugin"| hubmod
@@ -261,6 +261,7 @@ erDiagram
 | `~/.ops/serve.token` | `litemcp serve` / User | Confidential local secret | Until rotated | OS file ACL (`0600`) | Loaded in `process.env` / Bearer verify |
 | `~/.ops/msgraph/connections.json` | `ops-msgraph` / User | Confidential OAuth2 tokens | Rolling 90-day refresh tokens until revoked | OS file ACL (`0600`), atomic rename write | Read/refreshed single-flight per Graph call |
 | `~/.ops/audit/YYYY-MM-DD.jsonl` | Hooks & MCP servers | Internal redacted logs | Daily JSONL files | OS user file permissions | Queryable read-only via `control_audit` |
+| `~/.ops/feedback/reports.json` | `ops-control` / User | Internal redacted feedback store | Bounded (max 200 reports / 100 active) | OS file ACL (`0600`), atomic rename write | Deduplicated by `control_report`, queried via `control_reports`, triaged via `control_report_update` |
 
 ## 9. Interfaces
 
@@ -292,6 +293,7 @@ erDiagram
 
 - **Structured stderr logs:** `packages/core/logger.ts` logs `<ISO-timestamp> [LEVEL] [component] message` to `stderr`, reserving `stdout` for MCP JSON-RPC and canonical hook responses.
 - **Audit trail:** Every MCP invocation and non-allow hook decision records redacted metadata in `~/.ops/audit/YYYY-MM-DD.jsonl`, summarized via `control_audit`.
+- **Suite feedback & triage:** `ops-control` records redacted, home-path-scrubbed, deduplicated local reports in `~/.ops/feedback/reports.json` (`control_report`, `control_reports`, `control_report_update`, `ops reports`) with untrusted-data notices so the `suite-maintainer` agent (`suite-maintainer` skill) verifies claims against code, audit logs, and tests before acting.
 
 | SLI | SLO | Window | Alert | Runbook |
 | --- | --- | --- | --- | --- |
