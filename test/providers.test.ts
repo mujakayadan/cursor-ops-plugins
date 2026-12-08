@@ -7,6 +7,7 @@ import { describe, it } from "vitest";
 import type { Cli, ProviderConfig, ToolContext } from "../packages/core/types.ts";
 import architecture from "../plugins/ops-architecture/provider.ts";
 import aws, { hideEnvValues } from "../plugins/ops-aws/provider.ts";
+import bitwarden from "../plugins/ops-bitwarden/provider.ts";
 import control from "../plugins/ops-control/provider.ts";
 import digitalocean from "../plugins/ops-digitalocean/provider.ts";
 import fs from "../plugins/ops-fs/provider.ts";
@@ -78,6 +79,7 @@ const providers = [
   yarba,
   inhouse,
   fs,
+  bitwarden,
 ];
 
 describe("provider list", () => {
