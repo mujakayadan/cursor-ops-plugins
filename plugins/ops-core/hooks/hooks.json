@@ -38,6 +38,12 @@
         "command": "node ./hooks/core-guard.ts afterMcp",
         "timeout": 10
       }
+    ],
+    "stop": [
+      {
+        "command": "node ./hooks/core-guard.ts stop",
+        "timeout": 10
+      }
     ]
   }
 }
