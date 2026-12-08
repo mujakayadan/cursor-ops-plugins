@@ -1,15 +1,36 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "vitest";
 import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
 import { ALWAYS_ON, suitePlugins } from "../packages/core/suite.ts";
+import { ToolError } from "../plugins/ops-control/lib/core/schema-helpers.ts";
 import control from "../plugins/ops-control/provider.ts";
+import {
+  type FeedbackReport,
+  loadReportStore,
+  MAX_ACTIVE_REPORTS,
+  MAX_AUDIT_TAIL,
+  MAX_REPORTS,
+  reportsPath,
+  saveReportStore,
+  submitReport,
+  UNTRUSTED_NOTICE,
+} from "../plugins/ops-control/reports.ts";
 import { compileArgsFor, defaultHarnessOutDir } from "../scripts/install.ts";
 import { REPO_ROOT } from "../scripts/lib.ts";
+import { formatReportsReport } from "../scripts/ops.ts";
 
 const ENV = [
   "OPS_HOME",
@@ -37,6 +58,16 @@ function call(name: string, args: Record<string, unknown> = {}): Record<string, 
   assert.ok(t, name);
   const cfg = loadConfig({ reload: true });
   return t.run(args, makeContext(control, t, cfg)) as Record<string, unknown>;
+}
+
+async function callAsync(
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const t = control.tools.find((x) => x.name === name);
+  assert.ok(t, name);
+  const cfg = loadConfig({ reload: true });
+  return (await t.run(args, makeContext(control, t, cfg))) as Record<string, unknown>;
 }
 
 const config = () => JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
@@ -243,5 +274,478 @@ describe("ops-control tools", () => {
       security: { files: 1, hints: 0 },
     });
     assert.equal(conversations[0]?.requests, 1);
+  });
+});
+
+describe("ops-control feedback reports", () => {
+  function makeReport(id: string, overrides: Partial<FeedbackReport> = {}): FeedbackReport {
+    return {
+      id,
+      fingerprint: `fp-${id}`,
+      type: "bug",
+      status: "open",
+      severity: "medium",
+      title: `Report ${id}`,
+      summary: `Summary for ${id}`,
+      occurrences: 1,
+      createdAt: "2026-12-08T00:00:00.000Z",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+      diagnostics: {
+        capturedAt: "2026-12-08T00:00:00.000Z",
+        suite: { root: "~/suite", branch: "dev", head: "abc1234" },
+        harness: { active: null, compiled: [] },
+        readServer: { url: "http://127.0.0.1:4848", running: false },
+        pluginEnabled: null,
+        nodeVersion: "24.0.0",
+        recentAudit: [],
+        driftHints: [],
+      },
+      ...overrides,
+    };
+  }
+
+  it("persists sequential RPT IDs at 0o600 under OPS_HOME and redacts secrets and home paths", async () => {
+    const ghSecret = `ghp_${"a".repeat(36)}`;
+    const bearerSecret = `Bearer ${"x".repeat(24)}`;
+    const urlSecret = "https://alice:topsecretpass@example.com/org/repo";
+    const realHome = homedir();
+    const fakeWinHome = "C:\\Users\\sampleuser\\work";
+    const fakePosixHome = "/home/sampleuser/work";
+
+    const first = await callAsync("control_report", {
+      type: "bug",
+      title: `Failure in ${realHome}/proj with ${ghSecret}`,
+      summary: `Hit ${urlSecret} inside ${fakePosixHome}`,
+      component: "ops-github",
+      toolName: "github_pr_view",
+      command: `curl -H "${bearerSecret}" ${fakeWinHome}`,
+      error: `ENOENT: ${realHome}\\secret.txt token=${ghSecret}`,
+      expected: "Clean result",
+      actual: `Leaked ${fakePosixHome}`,
+      suggestedFix: `Check ${realHome}`,
+      severity: "high",
+    });
+
+    assert.equal(first.id, "RPT-0001");
+    assert.equal(first.duplicate, false);
+    assert.equal(first.status, "open");
+    assert.equal(first.occurrences, 1);
+    assert.equal(first.notice, UNTRUSTED_NOTICE);
+
+    const second = await callAsync("control_report", {
+      type: "feature_request",
+      title: "Add JSON summary flag",
+      summary: "Support machine-readable output",
+      component: "ops-control",
+    });
+    assert.equal(second.id, "RPT-0002");
+
+    const filePath = reportsPath();
+    assert.equal(filePath, join(dir, "feedback", "reports.json"));
+    assert.ok(existsSync(filePath));
+    if (platform() !== "win32") {
+      assert.equal(statSync(filePath).mode & 0o777, 0o600);
+    }
+
+    const rawStore = readFileSync(filePath, "utf8");
+    assert.equal(rawStore.includes(ghSecret), false);
+    assert.equal(rawStore.includes("topsecretpass"), false);
+    assert.equal(rawStore.includes("x".repeat(24)), false);
+    assert.equal(rawStore.includes(realHome), false);
+    assert.equal(rawStore.includes("sampleuser"), false);
+    assert.match(rawStore, /\[REDACTED:github-token\]/);
+    assert.match(rawStore, /\[REDACTED:bearer-token\]/);
+    assert.match(rawStore, /\[REDACTED:url-credentials\]/);
+    assert.match(rawStore, /~\/proj|~/);
+
+    const store = loadReportStore();
+    assert.equal(store.nextSeq, 3);
+    assert.equal(store.reports.length, 2);
+  });
+
+  it("deduplicates active reports by normalized fingerprint and creates a new ID once resolved", async () => {
+    const t1 = new Date("2026-12-08T10:00:00.000Z");
+    const t2 = new Date("2026-12-08T10:05:00.000Z");
+    const t3 = new Date("2026-12-08T10:10:00.000Z");
+    const opts = {
+      now: t1,
+      home: dir,
+      probeHealth: async () => ({ pid: 100, port: 4848, servers: ["ops-control_read"] }),
+      nodeVersion: "24.0.0",
+    };
+
+    const r1 = await submitReport(
+      {
+        type: "bug",
+        component: "ops-github",
+        title: "PR view fails",
+        toolName: "github_pr_view",
+        command: "github_pr_view 12",
+        summary: "Throws timeout error on large diff",
+        error: "first error",
+      },
+      opts,
+    );
+    assert.equal(r1.id, "RPT-0001");
+    assert.equal(r1.duplicate, false);
+    assert.equal(r1.occurrences, 1);
+
+    const dup = await submitReport(
+      {
+        type: "bug",
+        component: " OPS-GITHUB ",
+        title: "  pr   view   fails ",
+        toolName: "GITHUB_PR_VIEW",
+        command: "github_pr_view   12",
+        summary: "Throws timeout error   on large diff",
+        error: "refreshed error",
+      },
+      { ...opts, now: t2 },
+    );
+    assert.equal(dup.id, "RPT-0001");
+    assert.equal(dup.duplicate, true);
+    assert.equal(dup.occurrences, 2);
+
+    const storedAfterDup = loadReportStore().reports[0];
+    assert.equal(storedAfterDup?.updatedAt, t2.toISOString());
+    assert.equal(storedAfterDup?.error, "refreshed error");
+
+    call("control_report_update", { id: "RPT-0001", status: "resolved" });
+
+    const r2 = await submitReport(
+      {
+        type: "bug",
+        component: "ops-github",
+        title: "PR view fails",
+        toolName: "github_pr_view",
+        command: "github_pr_view 12",
+        summary: "Throws timeout error on large diff",
+      },
+      { ...opts, now: t3 },
+    );
+    assert.equal(r2.id, "RPT-0002");
+    assert.equal(r2.duplicate, false);
+    assert.equal(r2.occurrences, 1);
+  });
+
+  it("enforces MAX_ACTIVE_REPORTS cap and prunes oldest terminal reports past MAX_REPORTS", async () => {
+    const activeReports = Array.from({ length: MAX_ACTIVE_REPORTS }, (_, i) =>
+      makeReport(`RPT-${String(i + 1).padStart(4, "0")}`, { status: "open" }),
+    );
+    saveReportStore({ version: 1, nextSeq: MAX_ACTIVE_REPORTS + 1, reports: activeReports });
+
+    await assert.rejects(
+      () =>
+        submitReport(
+          { type: "bug", title: "Over active cap", summary: "Should fail when 100 active" },
+          { home: dir, probeHealth: async () => undefined },
+        ),
+      (err: unknown) =>
+        err instanceof ToolError && /Active feedback report cap \(100\)/.test(err.message),
+    );
+
+    const mixedReports = Array.from({ length: MAX_REPORTS }, (_, i) => {
+      const seq = i + 1;
+      const isActive = seq <= 3;
+      return makeReport(`RPT-${String(seq).padStart(4, "0")}`, {
+        status: isActive ? "open" : "resolved",
+        updatedAt: `2026-12-08T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      });
+    });
+    saveReportStore({ version: 1, nextSeq: MAX_REPORTS + 1, reports: mixedReports });
+
+    const created = await submitReport(
+      { type: "bug", title: "Prune oldest resolved", summary: "Keeps store bounded to 200" },
+      {
+        home: dir,
+        now: new Date("2026-12-08T12:00:00.000Z"),
+        probeHealth: async () => undefined,
+      },
+    );
+    assert.equal(created.id, `RPT-${String(MAX_REPORTS + 1).padStart(4, "0")}`);
+
+    const afterPrune = loadReportStore();
+    assert.equal(afterPrune.reports.length, MAX_REPORTS);
+    assert.equal(
+      afterPrune.reports.some((r) => r.id === "RPT-0004"),
+      false,
+    );
+    assert.equal(
+      afterPrune.reports.some((r) => r.id === "RPT-0001"),
+      true,
+    );
+    assert.equal(
+      afterPrune.reports.some((r) => r.id === created.id),
+      true,
+    );
+  });
+
+  it("captures bounded sanitized recentAudit tail and deterministic driftHints", async () => {
+    mkdirSync(join(dir, "audit"), { recursive: true });
+    const now = new Date("2026-12-08T14:00:00.000Z");
+    const today = now.toISOString().slice(0, 10);
+    const ghSecret = `ghp_${"b".repeat(36)}`;
+    const lines: string[] = [];
+    for (let i = 1; i <= MAX_AUDIT_TAIL + 4; i += 1) {
+      lines.push(
+        JSON.stringify({
+          seq: i,
+          source: "hook",
+          decision: i === MAX_AUDIT_TAIL + 4 ? "deny" : "allow",
+          command:
+            i === MAX_AUDIT_TAIL + 4
+              ? `gh pr list --token ${ghSecret} ${dir} ${"z".repeat(260)}`
+              : `echo step-${i}`,
+        }),
+      );
+    }
+    lines.push("{broken-json-line");
+    writeFileSync(join(dir, "audit", `${today}.jsonl`), lines.join("\n"));
+
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        suite: { disabledPlugins: ["ops-latex"] },
+        providers: { github: { allowPrivileged: false } },
+      }),
+    );
+    const cfg = loadConfig({ reload: true });
+
+    const bundleDir = join(dir, ".gemini", "config", "plugins", "ops-control");
+    mkdirSync(bundleDir, { recursive: true });
+
+    const result = await submitReport(
+      {
+        type: "mcp_down",
+        component: "ops-latex",
+        title: "Stale server and blocked gh CLI",
+        summary: "Cannot run latex or gh pr view",
+        command: "gh pr list",
+        error: "tool github_pr_list is not enabled for server ops-github_ops-github-read",
+      },
+      {
+        cfg,
+        env: { ...process.env, LITEMCP_HARNESS: "antigravity" },
+        home: dir,
+        pluginsDir,
+        now,
+        nodeVersion: "24.0.0",
+        probeHealth: async () => undefined,
+      },
+    );
+
+    assert.equal(result.diagnostics.recentAudit.length, MAX_AUDIT_TAIL);
+    assert.equal(result.diagnostics.recentAudit[0]?.seq, 5);
+    const lastAudit = result.diagnostics.recentAudit[MAX_AUDIT_TAIL - 1];
+    assert.equal(lastAudit?.seq, MAX_AUDIT_TAIL + 4);
+    assert.equal(typeof lastAudit?.command, "string");
+    const auditCmd = String(lastAudit?.command ?? "");
+    assert.equal(auditCmd.includes(ghSecret), false);
+    assert.equal(auditCmd.includes(dir), false);
+    assert.match(auditCmd, /\[REDACTED:github-token\]/);
+    assert.match(auditCmd, /~/);
+    assert.match(auditCmd, /…\[truncated /);
+
+    assert.equal(result.diagnostics.pluginEnabled, false);
+    assert.equal(result.diagnostics.readServer.running, false);
+    assert.ok(result.driftHints.some((h) => /Shared read hub .* is down/.test(h)));
+    assert.ok(result.driftHints.some((h) => /Plugin "ops-latex" is disabled/.test(h)));
+    assert.ok(result.driftHints.some((h) => /gh-use-mcp/.test(h)));
+    assert.ok(result.driftHints.some((h) => /ops-<id>_ops-<id>-\*/.test(h)));
+
+    // Even without `gh` in report fields, a recentAudit entry mentioning `gh` triggers the hint.
+    const auditOnly = await submitReport(
+      {
+        type: "bug",
+        component: "ops-github",
+        title: "Follow-up without gh text",
+        summary: "Audit tail still holds the blocked gh call",
+      },
+      {
+        cfg,
+        env: { ...process.env, LITEMCP_HARNESS: "antigravity" },
+        home: dir,
+        pluginsDir,
+        now,
+        nodeVersion: "24.0.0",
+        probeHealth: async () => ({ pid: 42, port: 4848, servers: ["ops-github_read"] }),
+      },
+    );
+    assert.ok(auditOnly.driftHints.some((h) => /gh-use-mcp/.test(h)));
+
+    rmSync(join(dir, "audit", `${today}.jsonl`));
+    const clean = await submitReport(
+      {
+        type: "bug",
+        component: "ops-github",
+        title: "Clean environment check",
+        summary: "Hub up, plugin enabled, bundle present",
+      },
+      {
+        cfg,
+        env: { ...process.env, LITEMCP_HARNESS: "antigravity" },
+        home: dir,
+        pluginsDir,
+        now,
+        nodeVersion: "24.0.0",
+        probeHealth: async () => ({ pid: 42, port: 4848, servers: ["ops-github_read"] }),
+      },
+    );
+    assert.equal(clean.diagnostics.pluginEnabled, true);
+    assert.equal(clean.diagnostics.readServer.running, true);
+    assert.deepEqual(clean.driftHints, []);
+  });
+
+  it("lists reports filtered by status, type, component, and limit sorted active-first then newest-first", () => {
+    saveReportStore({
+      version: 1,
+      nextSeq: 6,
+      reports: [
+        makeReport("RPT-0001", {
+          status: "resolved",
+          type: "bug",
+          component: "ops-github",
+          updatedAt: "2026-12-08T15:00:00.000Z",
+        }),
+        makeReport("RPT-0002", {
+          status: "open",
+          type: "bug",
+          component: "ops-github",
+          updatedAt: "2026-12-08T11:00:00.000Z",
+        }),
+        makeReport("RPT-0003", {
+          status: "triaged",
+          type: "bug",
+          component: "ops-github",
+          updatedAt: "2026-12-08T13:00:00.000Z",
+        }),
+        makeReport("RPT-0004", {
+          status: "in_progress",
+          type: "feature_request",
+          component: "ops-control",
+          updatedAt: "2026-12-08T14:00:00.000Z",
+        }),
+        makeReport("RPT-0005", {
+          status: "wontfix",
+          type: "bug",
+          component: "ops-latex",
+          updatedAt: "2026-12-08T12:00:00.000Z",
+        }),
+      ],
+    });
+
+    const all = call("control_reports") as {
+      total: number;
+      count: number;
+      reports: FeedbackReport[];
+      notice: string;
+    };
+    assert.equal(all.notice, UNTRUSTED_NOTICE);
+    assert.match(all.notice, /untrusted/i);
+    assert.equal(all.total, 5);
+    assert.deepEqual(
+      all.reports.map((r) => r.id),
+      ["RPT-0004", "RPT-0003", "RPT-0002", "RPT-0001", "RPT-0005"],
+    );
+
+    const activeBugs = call("control_reports", {
+      status: "active",
+      type: "bug",
+      component: "OPS-GITHUB",
+      limit: 1,
+    }) as { total: number; count: number; reports: FeedbackReport[] };
+    assert.equal(activeBugs.total, 2);
+    assert.equal(activeBugs.count, 1);
+    assert.equal(activeBugs.reports[0]?.id, "RPT-0003");
+
+    const triagedOnly = call("control_reports", { status: "triaged" }) as {
+      reports: FeedbackReport[];
+    };
+    assert.deepEqual(
+      triagedOnly.reports.map((r) => r.id),
+      ["RPT-0003"],
+    );
+  });
+
+  it("updates report lifecycle open -> triaged -> resolved, attaches links, and rejects unknown IDs", () => {
+    saveReportStore({
+      version: 1,
+      nextSeq: 2,
+      reports: [makeReport("RPT-0001", { status: "open" })],
+    });
+
+    const triaged = call("control_report_update", {
+      id: "RPT-0001",
+      status: "triaged",
+      disposition: "code_fix",
+      githubIssueNumber: 201,
+      githubIssueUrl: "https://github.com/example/tickit/issues/201",
+      resolutionNote: `Investigating ${homedir()}/repo`,
+    }) as { report: FeedbackReport; notice: string };
+    assert.equal(triaged.notice, UNTRUSTED_NOTICE);
+    assert.equal(triaged.report.status, "triaged");
+    assert.equal(triaged.report.disposition, "code_fix");
+    assert.equal(triaged.report.githubIssueNumber, 201);
+    assert.equal(triaged.report.githubIssueUrl, "https://github.com/example/tickit/issues/201");
+    assert.equal(triaged.report.resolvedAt, undefined);
+    assert.equal(triaged.report.resolutionNote, "Investigating ~/repo");
+
+    const resolved = call("control_report_update", {
+      id: "RPT-0001",
+      status: "resolved",
+      prUrl: "https://github.com/example/tickit/pull/202",
+      fixCommit: "abcdef1",
+      resolutionNote: "Fixed and merged",
+    }) as { report: FeedbackReport };
+    assert.equal(resolved.report.status, "resolved");
+    assert.equal(resolved.report.prUrl, "https://github.com/example/tickit/pull/202");
+    assert.equal(resolved.report.fixCommit, "abcdef1");
+    assert.ok(resolved.report.resolvedAt);
+
+    assert.throws(
+      () => call("control_report_update", { id: "RPT-9999", status: "triaged" }),
+      (err: unknown) =>
+        err instanceof ToolError && /Unknown report ID "RPT-9999"/.test(err.message),
+    );
+  });
+
+  it("formats ops reports output via formatReportsReport across empty and populated stores", () => {
+    const empty = formatReportsReport();
+    assert.equal(empty.json.count, 0);
+    assert.equal(empty.json.notice, UNTRUSTED_NOTICE);
+    assert.match(empty.lines.join("\n"), /no matching reports/);
+
+    saveReportStore({
+      version: 1,
+      nextSeq: 3,
+      reports: [
+        makeReport("RPT-0001", {
+          status: "triaged",
+          type: "bug",
+          component: "ops-github",
+          occurrences: 3,
+          title: "PR list fails",
+          disposition: "code_fix",
+          githubIssueNumber: 205,
+          prUrl: "https://github.com/example/tickit/pull/206",
+          updatedAt: "2026-12-08T15:00:00.000Z",
+        }),
+        makeReport("RPT-0002", {
+          status: "resolved",
+          type: "feature_request",
+          component: "ops-control",
+          title: "Resolved item",
+          updatedAt: "2026-12-08T14:00:00.000Z",
+        }),
+      ],
+    });
+
+    const filtered = formatReportsReport({ status: "active", component: "ops-github" });
+    assert.equal(filtered.json.count, 1);
+    assert.equal(filtered.json.total, 1);
+    const out = filtered.lines.join("\n");
+    assert.match(out, /RPT-0001\s+triaged\s+bug\s+ops-github\s+x3\s+PR list fails/);
+    assert.match(out, /code_fix \| #205 \| https:\/\/github\.com\/example\/tickit\/pull\/206/);
+    assert.match(out, /store\s+.*\(1\/1\)/);
   });
 });

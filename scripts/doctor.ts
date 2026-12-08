@@ -21,7 +21,7 @@ import {
 import type { Config, Provider, ServerTier } from "../packages/core/types.ts";
 import { resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
 import { formatDuration } from "../plugins/ops-inhouse/login.ts";
-import { PLUGINS_DIR, providerPlugins } from "./lib.ts";
+import { PLUGINS_DIR, providerPlugins, REPO_ROOT } from "./lib.ts";
 import { ensureServer, hubListenerPid } from "./serve-client.ts";
 
 const USAGE = `Usage: ops doctor [--dir <compiled-dir>] [--json]
@@ -112,6 +112,30 @@ export function signInFix(provider: Provider, tier: ServerTier, cfg: Config | un
   const skill = provider.onboarding?.skill ? `; see the ${provider.onboarding.skill} skill` : "";
   if (!signIn) return `sign in to ${provider.displayName}${skill}`;
   return `in your terminal: ${signIn.command}${signIn.note ? ` — ${signIn.note}` : ""}${skill}`;
+}
+
+export function prekHookRow(repoRoot = REPO_ROOT): Row | null {
+  const hookPath = join(repoRoot, ".git", "hooks", "pre-commit");
+  if (!existsSync(hookPath)) return null;
+  let text: string;
+  try {
+    text = readFileSync(hookPath, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^PREK="([^"\r\n]+)"/m.exec(text);
+  const prekPath = match?.[1]?.trim();
+  if (!prekPath || prekPath === "prek") return null;
+  if (existsSync(prekPath)) {
+    return toRow("git", "pre-commit prek hook", true, prekPath);
+  }
+  return toRow(
+    "git",
+    "pre-commit prek hook",
+    null,
+    `references missing ${prekPath}`,
+    "pnpm exec prek install",
+  );
 }
 
 function privilegedRow(id: string, cfg: Config | undefined): Row {
@@ -259,6 +283,8 @@ async function main(): Promise<void> {
     String(process.features.typescript),
     "use a Node 24+ build without --no-experimental-strip-types",
   );
+  const prekRow = prekHookRow();
+  if (prekRow) rows.push(prekRow);
 
   let litemcpBin: ReturnType<typeof resolveBinary> | undefined;
   try {

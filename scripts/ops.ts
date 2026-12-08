@@ -7,6 +7,15 @@ import { resolveBinary } from "../packages/core/cli.ts";
 import { loadConfig } from "../packages/core/config.ts";
 import { makeContext } from "../packages/core/mcp-server.ts";
 import control from "../plugins/ops-control/provider.ts";
+import {
+  type ListReportsFilter,
+  listReports,
+  MAX_REPORTS,
+  REPORT_STATUSES,
+  REPORT_TYPES,
+  type ReportStatusFilter,
+  type ReportType,
+} from "../plugins/ops-control/reports.ts";
 import { inhouseStatus, resolveInhouseToken } from "../plugins/ops-inhouse/client.ts";
 import { formatDuration } from "../plugins/ops-inhouse/login.ts";
 import { msgraphStatus } from "../plugins/ops-msgraph/client.ts";
@@ -43,7 +52,15 @@ const USAGE = `ops — manage the tickit plugin suite from the terminal
                           check Microsoft Graph connections, active account, and token expiration metadata
   ops install [--to <harness>] [--out <dir>] [--no-user-env]
                           set up ~/.ops/, the ops command, read hub token, and compile harness bundles
-  ops uninstall           remove the ops command and read hub token`;
+  ops uninstall           remove the ops command and read hub token
+  ops reports [--status open|active|all|...] [--type ...] [--component ...] [--limit <n>] [--json]
+                          list local suite feedback reports from ~/.ops/feedback/reports.json`;
+
+const REPORTS_USAGE = `ops reports — inspect local suite feedback reports
+
+  ops reports [--status open|active|triaged|in_progress|resolved|wontfix|upstream|all]
+              [--type bug|feature_request|new_plugin|mcp_down|guardrail_false_positive|template_or_docs_gap]
+              [--component <name>] [--limit <n>] [--json]`;
 
 const INHOUSE_USAGE = `ops inhouse — manage ops-inhouse authentication
 
@@ -69,7 +86,8 @@ type Command =
   | "worktree"
   | "inhouse"
   | "msgraph"
-  | "fs";
+  | "fs"
+  | "reports";
 const COMMANDS: readonly string[] = [
   ...Object.keys(SCRIPTS),
   "status",
@@ -78,6 +96,7 @@ const COMMANDS: readonly string[] = [
   "inhouse",
   "msgraph",
   "fs",
+  "reports",
 ];
 
 function script(file: string, args: string[]): number {
@@ -300,6 +319,94 @@ function msgraphCmd(args: string[]): number {
   }
 }
 
+const VALID_REPORT_STATUS_FILTERS: readonly string[] = [...REPORT_STATUSES, "active", "all"];
+
+export function formatReportsReport(filter: ListReportsFilter = {}): {
+  json: ReturnType<typeof listReports>;
+  lines: string[];
+} {
+  const res = listReports(filter);
+  if (res.reports.length === 0) {
+    return { json: res, lines: [`no matching reports (${res.path})`] };
+  }
+  const lines = res.reports.flatMap((r) => {
+    const head = `${r.id}  ${r.status.padEnd(11)} ${r.type.padEnd(24)} ${(r.component ?? "-").padEnd(16)} x${String(r.occurrences).padEnd(3)} ${r.title}`;
+    const meta = [
+      r.disposition,
+      r.githubIssueNumber ? `#${r.githubIssueNumber}` : undefined,
+      r.prUrl,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    return meta ? [head, `          ${meta}`] : [head];
+  });
+  lines.push(`store   ${res.path} (${res.count}/${res.total})`);
+  return { json: res, lines };
+}
+
+function reportsCmd(args: string[]): number {
+  let jsonFlag = false;
+  const filter: ListReportsFilter = {};
+  const nextValue = (i: number, flag: string): string | null => {
+    const val = args[i + 1];
+    if (!val || val.startsWith("-")) {
+      console.error(`${flag} requires a value\n\n${REPORTS_USAGE}`);
+      return null;
+    }
+    return val;
+  };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--json") {
+      jsonFlag = true;
+    } else if (arg === "--help" || arg === "-h") {
+      console.log(REPORTS_USAGE);
+      return 0;
+    } else if (arg === "--status") {
+      const val = nextValue(i, arg);
+      if (!val) return 64;
+      if (!VALID_REPORT_STATUS_FILTERS.includes(val)) {
+        console.error(
+          `Invalid --status "${val}". Expected one of: ${VALID_REPORT_STATUS_FILTERS.join(", ")}`,
+        );
+        return 64;
+      }
+      filter.status = val as ReportStatusFilter;
+      i += 1;
+    } else if (arg === "--type") {
+      const val = nextValue(i, arg);
+      if (!val) return 64;
+      if (!(REPORT_TYPES as readonly string[]).includes(val)) {
+        console.error(`Invalid --type "${val}". Expected one of: ${REPORT_TYPES.join(", ")}`);
+        return 64;
+      }
+      filter.type = val as ReportType;
+      i += 1;
+    } else if (arg === "--component") {
+      const val = nextValue(i, arg);
+      if (!val) return 64;
+      filter.component = val;
+      i += 1;
+    } else if (arg === "--limit") {
+      const val = nextValue(i, arg);
+      if (!val) return 64;
+      const parsed = Number(val);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_REPORTS) {
+        console.error(`Invalid --limit "${val}". Expected integer 1..${MAX_REPORTS}.`);
+        return 64;
+      }
+      filter.limit = parsed;
+      i += 1;
+    } else {
+      console.error(`Unknown option "${arg}"\n\n${REPORTS_USAGE}`);
+      return 64;
+    }
+  }
+  const report = formatReportsReport(filter);
+  console.log(jsonFlag ? JSON.stringify(report.json, null, 2) : report.lines.join("\n"));
+  return 0;
+}
+
 async function stopOrReport(): Promise<boolean> {
   const stopped = await stopServer();
   if (!stopped) console.error(`the read server did not stop; see ${serveLogPath()}`);
@@ -356,6 +463,8 @@ async function main(command: Command, args: string[]): Promise<number> {
       return msgraphCmd(args);
     case "fs":
       return fsCmd(args);
+    case "reports":
+      return reportsCmd(args);
     case "uninstall":
       return script(SCRIPTS.uninstall, ["--uninstall", ...args]);
     case "setup":

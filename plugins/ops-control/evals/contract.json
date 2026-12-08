@@ -3,5 +3,10 @@
   { "name": "plugin set refuses unknown plugin", "server": "write", "tool": "control_plugin_set", "arguments": { "plugin": "ops-nonexistent", "enabled": false }, "expectError": "No suite plugin" },
   { "name": "plugin set rejects unknown arguments", "server": "write", "tool": "control_plugin_set", "arguments": { "plugin": "ops-latex", "enabled": true, "extra": true }, "expectError": "is not allowed" },
   { "name": "review set requires lens and lensEnabled together", "server": "write", "tool": "control_review_set", "arguments": { "lens": "security" }, "expectError": "Pass `lens` and `lensEnabled` together" },
-  { "name": "profile set rejects unknown expertise", "server": "write", "tool": "control_profile_set", "arguments": { "expertise": "wizard" }, "expectError": "must be one of" }
+  { "name": "profile set rejects unknown expertise", "server": "write", "tool": "control_profile_set", "arguments": { "expertise": "wizard" }, "expectError": "must be one of" },
+  { "name": "report rejects unknown type", "server": "read", "tool": "control_report", "arguments": { "type": "unknown_type", "title": "Bad report", "summary": "Invalid category" }, "expectError": "must be one of" },
+  { "name": "reports rejects unknown status", "server": "read", "tool": "control_reports", "arguments": { "status": "bogus" }, "expectError": "must be one of" },
+  { "name": "report update rejects unknown id", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-99999999", "status": "triaged" }, "expectError": "Unknown report ID" },
+  { "name": "report update rejects invalid disposition", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-0001", "status": "triaged", "disposition": "invalid" }, "expectError": "must be one of" },
+  { "name": "report update rejects unknown arguments", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-0001", "status": "triaged", "extra": true }, "expectError": "is not allowed" }
 ]

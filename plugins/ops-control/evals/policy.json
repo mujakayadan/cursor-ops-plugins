@@ -70,5 +70,53 @@
     "expect": {
       "decision": "ask"
     }
+  },
+  {
+    "name": "feedback report intake is a read",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_report",
+      "toolInput": "{\"type\":\"bug\",\"title\":\"Sample bug\",\"summary\":\"Sample summary\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "feedback report list is a read",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_reports",
+      "toolInput": "{\"status\":\"open\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "feedback report update asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-write",
+      "mcpTool": "control_report_update",
+      "toolInput": "{\"id\":\"RPT-0001\",\"status\":\"triaged\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "feedback report update denied on read server",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_report_update",
+      "toolInput": "{\"id\":\"RPT-0001\",\"status\":\"triaged\"}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
   }
 ]
