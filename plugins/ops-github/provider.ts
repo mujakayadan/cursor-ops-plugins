@@ -238,6 +238,125 @@ export function assertChecksGreen(checks: CheckRun[]): void {
   }
 }
 
+export interface PromoteCommit {
+  sha: string;
+  commit?: { message?: string | undefined } | undefined;
+}
+
+export type PromotePrAction = "created" | "updated" | "unchanged";
+
+export interface PromotePrResult {
+  number: number;
+  url: string;
+  action: PromotePrAction;
+}
+
+const MAX_PROMOTE_COMMITS = 30;
+const PROMOTE_PR_TITLE = "chore: release";
+
+/** Formats a clean Markdown summary of `main...dev` commits for the `dev -> main` promote PR. */
+export function formatPromoteBody(commits: readonly PromoteCommit[]): string {
+  const shown = commits.slice(0, MAX_PROMOTE_COMMITS).map((c) => {
+    const firstLine = (c.commit?.message ?? "").split(/\r?\n/, 1)[0]?.trim() || "(no message)";
+    const shortSha = c.sha.slice(0, 7);
+    return `- ${firstLine} (${shortSha})`;
+  });
+  const overflow = commits.length - shown.length;
+  if (overflow > 0) {
+    shown.push(`- … and ${overflow} more commit${overflow === 1 ? "" : "s"}`);
+  }
+  return ["## Changes (`dev` → `main`)", "", ...shown].join("\n");
+}
+
+function parseCreatedPr(output: string): { number: number; url: string } {
+  const urlMatch = /https?:\/\/\S+\/pull\/(\d+)/.exec(output);
+  if (urlMatch?.[0] && urlMatch[1]) {
+    return { number: Number(urlMatch[1]), url: urlMatch[0] };
+  }
+  return { number: 0, url: output.trim() };
+}
+
+/**
+ * Ensures an open `chore: release` (`dev -> main`) promote PR exists and reflects `main...dev`
+ * commits. Returns `undefined` when `dev` is not ahead of `main` or `main` does not exist.
+ */
+export async function ensurePromotePr(
+  cli: Cli,
+  repo: string,
+): Promise<PromotePrResult | undefined> {
+  interface CompareResponse {
+    ahead_by?: number | undefined;
+    commits?: PromoteCommit[] | undefined;
+  }
+  let compare: CompareResponse;
+  try {
+    compare = await cli<CompareResponse>(["api", `repos/${repo}/compare/main...dev`], {
+      parse: "json",
+    });
+  } catch (err) {
+    if (/\b404\b|not found/i.test(errorMessage(err))) return undefined;
+    throw err;
+  }
+  if ((compare.ahead_by ?? 0) <= 0 || !compare.commits?.length) {
+    return undefined;
+  }
+
+  const body = formatPromoteBody(compare.commits);
+  interface OpenPr {
+    number: number;
+    url: string;
+    body?: string | null | undefined;
+  }
+  const openPrs = await cli<OpenPr[]>(
+    [
+      "pr",
+      "list",
+      "-R",
+      repo,
+      "--head",
+      "dev",
+      "--base",
+      "main",
+      "--state",
+      "open",
+      "--json",
+      "number,url,body",
+    ],
+    { parse: "json" },
+  );
+  const existing = Array.isArray(openPrs) ? openPrs[0] : undefined;
+  if (!existing) {
+    const created = await cli(
+      [
+        "pr",
+        "create",
+        "-R",
+        repo,
+        "--base",
+        "main",
+        "--head",
+        "dev",
+        "--title",
+        PROMOTE_PR_TITLE,
+        "--body",
+        body,
+      ],
+      { parse: "text" },
+    );
+    const parsed = parseCreatedPr(created);
+    return { number: parsed.number, url: parsed.url, action: "created" };
+  }
+
+  const existingBody = (existing.body ?? "").replace(/\r\n/g, "\n");
+  if (body === existingBody) {
+    return { number: existing.number, url: existing.url, action: "unchanged" };
+  }
+  await cli(["pr", "edit", String(existing.number), "-R", repo, "--body", body], {
+    parse: "text",
+  });
+  return { number: existing.number, url: existing.url, action: "updated" };
+}
+
 export const GITOPS_LABELS: Record<string, [color: string, description: string]> = {
   bug: ["d73a4a", "Something is not working"],
   enhancement: ["a2eeef", "New feature or request"],
@@ -1122,7 +1241,7 @@ const tools = [
     title: "Merge pull request",
     tier: "write",
     description:
-      "Merge a pull request under the GitOps rules: all checks green, features squash into dev, promotions into main (from dev/qa/staging or dependabot/* only) use merge commits. Never bypasses protection (no --admin).",
+      "Merge a pull request under the GitOps rules: all checks green, features squash into dev (and automatically open or refresh the `chore: release` `dev -> main` promote PR with a `main...dev` commit summary), promotions into main (from dev/qa/staging or dependabot/* only) use merge commits. Never bypasses protection (no --admin).",
     input: obj(
       {
         repo,
@@ -1174,7 +1293,14 @@ const tools = [
       const args = ["pr", "merge", n, "-R", a.repo, `--${method}`];
       args.push("--match-head-commit", pr.headRefOid);
       if (a.deleteBranch && !isEnvBranch(pr.headRefName)) args.push("--delete-branch");
-      return cli(args, { parse: "text" });
+      const merged = await cli(args, { parse: "text" });
+      if (pr.baseRefName !== "dev") return merged;
+      try {
+        const promotePr = await ensurePromotePr(cli, a.repo);
+        return promotePr ? { merged, promotePr } : merged;
+      } catch (err) {
+        return { merged, promotePrError: redact(errorMessage(err)) };
+      }
     },
   }),
   tool({

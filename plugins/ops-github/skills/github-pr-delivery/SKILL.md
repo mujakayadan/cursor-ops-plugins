@@ -22,7 +22,9 @@ When checks are green, merge. Check with read tools first:
 - `github_pr_view`: not draft, `mergeable` is `MERGEABLE`, `reviewDecision` is not `CHANGES_REQUESTED`. Solo repos need no approving review.
 - `github_pr_checks`: every check passes.
 
-A work pull request into `dev`, `qa`, or `staging` is squash-merged by the agent (`github_pr_merge` method `auto`). Do not wait for the user. Then remove a linked worktree you created, and delete the local work branch (`gitops-workflow`). Environment branches stay.
+A work pull request into `dev`, `qa`, or `staging` is squash-merged by the agent (`github_pr_merge` method `auto`). Do not wait for the user. Merging into `dev` via `github_pr_merge` automatically opens or updates the `chore: release` promote PR (`dev -> main`) with the `main..dev` change summary. Then remove a linked worktree you created, and delete the local work branch (`gitops-workflow`). Environment branches stay.
+
+Whenever `dev` moves ahead of `main`, verify that an open `dev -> main` promote PR exists (never leaving stranded `dev` commits), and either call `github_pr_merge` (`method: "auto"`) for user approval when shipping immediately or surface the ready promote PR URL cleanly.
 
 A pull request into `main` merges only when the user approves `github_pr_merge` (method `auto`) or merges it themselves.
 
