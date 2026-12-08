@@ -14,6 +14,7 @@ import {
   normalizeCommand,
   SHELL_RULES,
   TAMPER_RULES,
+  winSandboxSchannelRule,
   withOverrides,
   withoutGitRepoEnv,
 } from "../plugins/ops-core/hooks/guardrails.ts";
@@ -259,5 +260,80 @@ describe("gitops branch guardrails", () => {
     assert.equal(decide('git worktree add -b "tmp" /tmp/wt'), "deny");
     assert.equal(decide("git switch -c 'octocat/fix/Login'"), "deny");
     assert.equal(decide("git checkout -b \"octocat/feat/mismatched'"), "deny");
+  });
+});
+
+describe("win-sandbox-schannel-https guardrail", () => {
+  const winSandboxRules = [
+    winSandboxSchannelRule({
+      platform: "win32",
+      env: { https_proxy: "http://127.0.0.1:8080", SSL_CERT_FILE: "C:\\sandbox\\ca.pem" },
+    }),
+  ];
+
+  it("asks on Windows in a proxy+CA sandbox for Schannel/CryptoAPI HTTPS commands", () => {
+    for (const cmd of [
+      "curl.exe https://api.github.com/zen",
+      'C:\\Windows\\System32\\curl.exe -sSL "https://example.com/data"',
+      "Invoke-WebRequest -Uri https://api.example.com/v1",
+      "Invoke-RestMethod -Method Post -Uri 'https://api.example.com/v1'",
+      "iwr https://example.com",
+      "irm https://example.com",
+      'powershell -NoProfile -Command "Invoke-WebRequest https://example.com"',
+      "curl.exe http://127.0.0.1:8080/health && curl.exe https://api.github.com",
+    ]) {
+      assert.equal(decide(cmd, winSandboxRules), "ask", cmd);
+    }
+
+    const upperRules = [
+      winSandboxSchannelRule({
+        platform: "win32",
+        env: { HTTP_PROXY: "http://127.0.0.1:8080", CURL_CA_BUNDLE: "C:\\sandbox\\ca.pem" },
+      }),
+    ];
+    assert.equal(decide("curl.exe https://example.com", upperRules), "ask");
+  });
+
+  it("allows loopback targets, insecure bypass flags, non-Schannel tools, non-win32, or missing env", () => {
+    for (const cmd of [
+      "curl.exe http://127.0.0.1:8080/health",
+      "curl.exe http://localhost:3000/api",
+      "curl.exe https://127.0.0.1:8443/health",
+      "curl.exe https://localhost:8443/health",
+      "Invoke-WebRequest http://localhost:3000",
+      "Invoke-WebRequest https://localhost:8443/health",
+      "curl.exe --insecure https://example.com",
+      "curl.exe -s https://example.com --insecure",
+      "Invoke-WebRequest -Uri https://example.com -SkipCertificateCheck",
+      'powershell -Command "Invoke-WebRequest https://example.com -SkipCertificateCheck"',
+      "curl https://example.com",
+      "node -e \"fetch('https://example.com')\"",
+      "python -c \"import requests; requests.get('https://example.com')\"",
+      "curl.exe http://127.0.0.1:8080 && echo https://example.com",
+    ]) {
+      assert.equal(decide(cmd, winSandboxRules), "allow", cmd);
+    }
+
+    const nonWin32Rules = [
+      winSandboxSchannelRule({
+        platform: "linux",
+        env: { https_proxy: "http://127.0.0.1:8080", SSL_CERT_FILE: "/etc/ssl/ca.pem" },
+      }),
+    ];
+    assert.equal(decide("curl.exe https://example.com", nonWin32Rules), "allow");
+
+    for (const env of [
+      {},
+      { https_proxy: "http://127.0.0.1:8080" },
+      { SSL_CERT_FILE: "C:\\sandbox\\ca.pem" },
+      { https_proxy: "   ", SSL_CERT_FILE: "C:\\sandbox\\ca.pem" },
+    ]) {
+      assert.equal(
+        decide("Invoke-WebRequest https://example.com", [
+          winSandboxSchannelRule({ platform: "win32", env }),
+        ]),
+        "allow",
+      );
+    }
   });
 });
