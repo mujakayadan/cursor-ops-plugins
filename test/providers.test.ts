@@ -19,6 +19,8 @@ import github, {
   assertValidBranchName,
   buildPrPatch,
   buildRepoMetadataPatch,
+  ensurePromotePr,
+  formatPromoteBody,
   mergeMethodFor,
   parseGitHubRemote,
   planKeyOf,
@@ -902,6 +904,237 @@ describe("github PR edit, default branch, and merged branch delete", () => {
     assert.deepEqual(replaced, { repo: "acme/app", topics: ["litemcp", "tickit"] });
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0]?.args, ["api", "-X", "PUT", "repos/acme/app/topics", "--input", "-"]);
+  });
+
+  it("formats promote PR body with first-line summaries and overflow count", () => {
+    const body = formatPromoteBody([
+      {
+        sha: "abcdef1234567890",
+        commit: { message: "feat: add auth\n\nCo-authored-by: User <user@example.com>" },
+      },
+      { sha: "1234567890abcdef", commit: { message: "fix: handle empty state" } },
+    ]);
+    assert.ok(body.includes("- feat: add auth (abcdef1)"));
+    assert.ok(body.includes("- fix: handle empty state (1234567)"));
+    assert.ok(!body.includes("example.com"));
+    assert.ok(!body.includes("more commit"));
+
+    const many = Array.from({ length: 32 }, (_, i) => ({
+      sha: `100000${i}abcdef`,
+      commit: { message: `chore: item ${i + 1}` },
+    }));
+    const truncated = formatPromoteBody(many);
+    assert.ok(truncated.includes("- chore: item 30 (1000002)"));
+    assert.ok(!truncated.includes("chore: item 31"));
+    assert.ok(truncated.includes("2 more commits"));
+  });
+
+  it("returns undefined from ensurePromotePr when ahead_by <= 0 or main is missing", async () => {
+    const zeroCli = (async () => ({ ahead_by: 0, commits: [] })) as unknown as Cli;
+    assert.equal(await ensurePromotePr(zeroCli, "acme/app"), undefined);
+
+    const missingMainCli = (async () => {
+      throw new Error("gh: Not Found (HTTP 404)");
+    }) as unknown as Cli;
+    assert.equal(await ensurePromotePr(missingMainCli, "acme/app"), undefined);
+  });
+
+  it("creates, updates, and skips unchanged promote PR when merging into dev", async () => {
+    const tool = github.tools.find((t) => t.name === "github_pr_merge");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const calls: string[][] = [];
+    let openPrs: { number: number; url: string; body: string }[] = [];
+    let compareCommits = [
+      { sha: "1111111aaaaaa", commit: { message: "feat: first feature\n\ndetails" } },
+    ];
+
+    const cli = (async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          baseRefName: "dev",
+          headRefName: "alice/feat/first",
+          headRefOid: "deadbeef",
+          isDraft: false,
+          state: "OPEN",
+          reviewDecision: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return JSON.stringify([{ name: "ci", bucket: "pass" }]);
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        return "Merged pull request #10";
+      }
+      if (args[0] === "api" && args[1] === "repos/acme/app/compare/main...dev") {
+        return { ahead_by: compareCommits.length, commits: compareCommits };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return openPrs;
+      }
+      if (args[0] === "pr" && args[1] === "create") {
+        return "https://github.com/acme/app/pull/11\n";
+      }
+      if (args[0] === "pr" && args[1] === "edit") {
+        return "https://github.com/acme/app/pull/11\n";
+      }
+      throw new Error(`Unexpected cli call: ${args.join(" ")}`);
+    }) as unknown as Cli;
+
+    const firstOut = await run({ repo: "acme/app", number: 10 }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(firstOut, {
+      merged: "Merged pull request #10",
+      promotePr: {
+        number: 11,
+        url: "https://github.com/acme/app/pull/11",
+        action: "created",
+      },
+    });
+    const createCall = calls.find((c) => c[0] === "pr" && c[1] === "create");
+    assert.ok(createCall);
+    assert.ok(!createCall.includes("--draft"));
+    assert.ok(createCall.includes("chore: release"));
+    const bodyIdx = createCall.indexOf("--body");
+    assert.ok(bodyIdx >= 0);
+    const createdBody = createCall[bodyIdx + 1] ?? "";
+    assert.ok(createdBody.includes("- feat: first feature (1111111)"));
+
+    // Second merge into dev with an existing promote PR updates its body without creating a duplicate.
+    calls.length = 0;
+    openPrs = [{ number: 11, url: "https://github.com/acme/app/pull/11", body: createdBody }];
+    compareCommits = [
+      ...compareCommits,
+      { sha: "2222222bbbbbb", commit: { message: "fix: second change" } },
+    ];
+    const secondOut = await run({ repo: "acme/app", number: 12 }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(secondOut, {
+      merged: "Merged pull request #10",
+      promotePr: {
+        number: 11,
+        url: "https://github.com/acme/app/pull/11",
+        action: "updated",
+      },
+    });
+    assert.equal(
+      calls.some((c) => c[0] === "pr" && c[1] === "create"),
+      false,
+    );
+    const editCall = calls.find((c) => c[0] === "pr" && c[1] === "edit");
+    assert.ok(editCall);
+    const updatedBody = editCall[editCall.indexOf("--body") + 1] ?? "";
+    assert.ok(updatedBody.includes("- fix: second change (2222222)"));
+
+    // Merging again when the promote PR body already matches skips pr edit.
+    calls.length = 0;
+    openPrs = [{ number: 11, url: "https://github.com/acme/app/pull/11", body: updatedBody }];
+    const unchangedOut = await run({ repo: "acme/app", number: 13 }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(unchangedOut, {
+      merged: "Merged pull request #10",
+      promotePr: {
+        number: 11,
+        url: "https://github.com/acme/app/pull/11",
+        action: "unchanged",
+      },
+    });
+    assert.equal(
+      calls.some((c) => c[0] === "pr" && c[1] === "edit"),
+      false,
+    );
+    assert.equal(
+      calls.some((c) => c[0] === "pr" && c[1] === "create"),
+      false,
+    );
+  });
+
+  it("does not invoke ensurePromotePr when merging into main", async () => {
+    const tool = github.tools.find((t) => t.name === "github_pr_merge");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const calls: string[][] = [];
+    const cli = (async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          baseRefName: "main",
+          headRefName: "dev",
+          headRefOid: "cafebabe",
+          isDraft: false,
+          state: "OPEN",
+          reviewDecision: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return JSON.stringify([{ name: "ci", bucket: "pass" }]);
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        return "Merged pull request #11";
+      }
+      throw new Error(`Unexpected cli call: ${args.join(" ")}`);
+    }) as unknown as Cli;
+
+    const out = await run({ repo: "acme/app", number: 11 }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.equal(out, "Merged pull request #11");
+    assert.equal(
+      calls.some((c) => c[0] === "api" || c[1] === "list" || c[1] === "create"),
+      false,
+    );
+  });
+
+  it("returns merge result with promotePrError when promote PR creation fails", async () => {
+    const tool = github.tools.find((t) => t.name === "github_pr_merge");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const cli = (async (args: string[]) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          baseRefName: "dev",
+          headRefName: "alice/fix/bug",
+          headRefOid: "feedface",
+          isDraft: false,
+          state: "OPEN",
+          reviewDecision: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "checks") {
+        return JSON.stringify([{ name: "ci", bucket: "pass" }]);
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        return "Merged pull request #14";
+      }
+      if (args[0] === "api" && args[1] === "repos/acme/app/compare/main...dev") {
+        return {
+          ahead_by: 1,
+          commits: [{ sha: "3333333cccccc", commit: { message: "fix: bug" } }],
+        };
+      }
+      if (args[0] === "pr" && args[1] === "list") {
+        return [];
+      }
+      if (args[0] === "pr" && args[1] === "create") {
+        throw new Error("pull request creation blocked");
+      }
+      throw new Error(`Unexpected cli call: ${args.join(" ")}`);
+    }) as unknown as Cli;
+
+    const out = await run({ repo: "acme/app", number: 14 }, {
+      cli,
+    } as unknown as ToolContext);
+    assert.deepEqual(out, {
+      merged: "Merged pull request #14",
+      promotePrError: "pull request creation blocked",
+    });
   });
 });
 
