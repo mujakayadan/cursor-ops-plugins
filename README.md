@@ -20,9 +20,9 @@
 
 # tickit
 
-Canonical agentic toolkit compiled via `litemcp`. Author 24 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
+Canonical agentic toolkit compiled via `litemcp`. Author 25 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
 
-[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 24-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
+[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 25-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
 
 | Layer | What it is | Where |
 |---|---|---|
@@ -34,7 +34,7 @@ Canonical agentic toolkit compiled via `litemcp`. Author 24 modular plugins once
 
 ## What's inside
 
-- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-inhouse`, `ops-yarba`, and `ops-rea` (pinned `rea-agents` MCP bridge).
+- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-bitwarden`, `ops-inhouse`, `ops-yarba`, and `ops-rea` (pinned `rea-agents` MCP bridge).
 - **Scaffolding and architecture:** `ops-scaffold` generates Python, TypeScript, and Java projects from Copier templates ([Scaffolders](#scaffolders)); `ops-architecture` writes `ARCHITECTURE.md`, ADRs, `docs/runbook.md`, `TODO.md`, and cloud icon diagrams ([Architecture and delivery plans](#architecture-and-delivery-plans)).
 - **Diagram and paper authoring:** `ops-mermaid` and `ops-latex` render Mermaid diagrams, LaTeX documents, and TikZ figures with local preview PNGs ([Authoring](#authoring-mermaid-and-latex)).
 - **Guardrails and control plane:** `ops-core` enforces secret blocking, [safety guardrails](#safety-guardrails), third-party MCP policies, audit logging, and the operating-model rule; `ops-control` inspects suite status, audits, reviews, enabled plugins, and user profiles ([Suite control](#suite-control)).
@@ -75,7 +75,7 @@ Install **Git**, **Node.js `>= 24`**, **pnpm**, and **`litemcp`**, then clone `t
 git clone https://github.com/mujakayadan/tickit.git ~/code/tickit
 cd ~/code/tickit
 
-# Inspect the canonical suite manifest and all 24 plugins
+# Inspect the canonical suite manifest and all 25 plugins
 litemcp inspect .
 
 # Initialize ~/.ops/ (config.json, 0600 serve.token, OPS_MCP_TOKEN, ops launcher)
@@ -200,7 +200,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/runbook.md](docs/runbook.md) fo
 ## Repository layout
 
 ```text
-.litemcp/suite.json              # canonical 24-plugin suite manifest + hub.entry
+.litemcp/suite.json              # canonical 25-plugin suite manifest + hub.entry
 packages/core/                   # shared core (vendored into plugins/*/lib/core/)
 plugins/
   ops-core/                      # cross-cutting guardrails, rules, skills, ops-investigator
@@ -285,6 +285,13 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 - **Write (always approved):** send, draft, reply, forward, trash, archive, and mark mail; create, update, respond to, and delete events; create/update/end Meet spaces; create Drive folders, share, and trash files.
 - **Accounts:** `gog auth credentials`, then `gog auth add you@example.com --services gmail,calendar,drive,contacts,people,meet`. `providers.google.account` or the `account` parameter selects a mailbox.
 - **Guards:** `providers.google.scope.allowedRecipientDomains` fences Gmail, invitations, and Drive shares. See `google-setup` and `google-assistant`.
+
+### Bitwarden (`ops-bitwarden`)
+
+`ops-bitwarden` interacts with Bitwarden vaults through the [Bitwarden CLI](https://bitwarden.com/help/cli/) (`bw`) using `BW_SESSION` from the host `process.env` only.
+- **Read (metadata only):** vault status (`bitwarden_status`, `bitwarden_whoami`), folders, organization collections, item search, and item metadata (`id`, `name`, `type`, `folderId`, `organizationId`, `collectionIds`, `username`, `uris`, custom field names/types, presence flags, and dates). Passwords, TOTP seeds, notes, cards, identities, SSH keys, password history, and custom field values are stripped before returning.
+- **Write (blind secret broker, always approved):** `bitwarden_sync`, `bitwarden_inject_env` (writes mapped fields into `.env` files at `0o600` with typed `confirm: "inject:<basename>"`, returning only path and written key names), `bitwarden_create_login`, and `bitwarden_rotate_password` (generates 20–128 char passwords in Node with typed `confirm: "rotate:<id>"`, never returning plaintext secrets).
+- **Guards:** `providers.bitwarden.scope.allowedRoots` fences `.env` targets, and `beforeShell` denies secret-printing `bw` commands (`bw get password|totp|notes|exposed|exposure|item|attachment`, `bw list items`, `bw export`, `bw unlock --raw`, `bw serve`, `--session`). See `bitwarden-setup` and `bitwarden-vault-ops`.
 
 ### YARBA, REA, and Inhouse (`ops-yarba`, `ops-rea`, `ops-inhouse`)
 
@@ -444,6 +451,7 @@ See [config.example.json](config.example.json) for defaults.
 | `providers.scaffold.scope.allowedRoots` | `[]` (anywhere) | Allowed parent folders for new projects |
 | `providers.msgraph.scope.allowedRecipientDomains` / `timeZone` | `[]` / `null` | Allowed mail/calendar domains and default time zone |
 | `providers.google.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed Gmail/Drive/Calendar domains, default account, and time zone |
+| `providers.bitwarden.scope.allowedRoots` | `[]` (anywhere) | Allowed target directories for `bitwarden_inject_env` `.env` writes |
 | `providers.mermaid.browserPath` / `providers.latex.engine` | `null` | Browser executable for Mermaid and default TeX engine |
 | `providers.{mermaid,latex}.scope.allowedRoots` | `[]` (anywhere) | Allowed read/write roots for rendered assets |
 | `thirdPartyMcp.{read,write,privileged,unknown}` | allow / ask / ask / allow | Policy for third-party MCP servers plus `serverOverrides` |
