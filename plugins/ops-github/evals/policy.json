@@ -203,23 +203,29 @@
     }
   },
   {
-    "name": "gh pr merge asks",
+    "name": "gh pr merge denied and redirected to MCP",
     "event": "beforeShell",
     "input": {
       "command": "gh pr merge 12 --squash"
     },
     "expect": {
-      "decision": "ask"
+      "decision": "deny"
+    },
+    "match": {
+      "agentMessage": "ops-github MCP"
     }
   },
   {
-    "name": "gh api DELETE asks",
+    "name": "gh api DELETE denied and redirected to MCP",
     "event": "beforeShell",
     "input": {
       "command": "gh api -X DELETE repos/acme/app/git/refs/heads/x"
     },
     "expect": {
-      "decision": "ask"
+      "decision": "deny"
+    },
+    "match": {
+      "agentMessage": "ops-github MCP"
     }
   },
   {
@@ -233,10 +239,23 @@
     }
   },
   {
-    "name": "gh pr list allowed",
+    "name": "gh pr list denied and redirected to MCP",
     "event": "beforeShell",
     "input": {
       "command": "gh pr list --state open"
+    },
+    "expect": {
+      "decision": "deny"
+    },
+    "match": {
+      "agentMessage": "ops-github MCP"
+    }
+  },
+  {
+    "name": "gh auth status allowed",
+    "event": "beforeShell",
+    "input": {
+      "command": "gh auth status"
     },
     "expect": {
       "decision": "allow"

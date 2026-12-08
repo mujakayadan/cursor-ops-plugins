@@ -56,6 +56,26 @@ Backend profiles commit `openapi.json` as the API contract. For `python/backend`
 
 With `initialize_git` the template makes the initial commit on `main` before installing hooks. From then on, `main` and `dev` change only through pull requests.
 
+### Python projects using PyTorch / CUDA
+Keep a single portable `uv.lock` across Linux CI (default PyPI or a `+cpu` index) and local Windows NVIDIA GPUs inside the project `.venv` (never create ad-hoc temp venvs):
+- Put `torch` in `[project.optional-dependencies]` (`gpu = ["torch>=..."]`) so `uv sync --locked` in CI skips multi-GB CUDA downloads (or map `sys_platform == 'linux'` to a `+cpu` index in `[tool.uv.sources]` if `torch` is a core dependency).
+- Route Windows `torch` wheels to the PyTorch CUDA index with a platform marker and mark the index `explicit = true` so other packages stay on PyPI:
+
+```toml
+[project.optional-dependencies]
+gpu = ["torch>=..."]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu...", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu..."
+url = "https://download.pytorch.org/whl/cu..."
+explicit = true
+```
+
+- Lock and install locally with `uv lock` and `uv sync --extra gpu`.
+
 ## 5. Publish (when the user chose a visibility)
 Follow the `gitops-workflow` skill (ops-github): `github_repo_create` with the chosen `visibility` and `source` set to the project path pushes `main`. Then `github_repo_bootstrap` creates `dev` (plus any qa/staging the user asked for), the merge settings, labels and rulesets (if the repo already exists empty on GitHub, pass `source` directly to `github_repo_bootstrap`). Pass the CI job names as `requiredChecks`: `verify`, plus `api-compat` for backend profiles.
 

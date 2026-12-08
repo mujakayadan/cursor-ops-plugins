@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
+import { evaluateShell } from "../packages/core/policy.ts";
 import type { Cli, ProviderConfig, ToolContext } from "../packages/core/types.ts";
 import architecture from "../plugins/ops-architecture/provider.ts";
 import aws, { hideEnvValues } from "../plugins/ops-aws/provider.ts";
 import bitwarden from "../plugins/ops-bitwarden/provider.ts";
 import control from "../plugins/ops-control/provider.ts";
+import { normalizeCommand } from "../plugins/ops-core/hooks/guardrails.ts";
 import digitalocean from "../plugins/ops-digitalocean/provider.ts";
 import fs from "../plugins/ops-fs/provider.ts";
 import github, {
@@ -900,5 +902,57 @@ describe("github PR edit, default branch, and merged branch delete", () => {
     assert.deepEqual(replaced, { repo: "acme/app", topics: ["litemcp", "tickit"] });
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0]?.args, ["api", "-X", "PUT", "repos/acme/app/topics", "--input", "-"]);
+  });
+});
+
+describe("ops-github shellRules", () => {
+  const rules = github.shellRules ?? [];
+  const evaluate = (cmd: string) => evaluateShell(normalizeCommand(cmd), rules);
+
+  it("denies raw gh commands covered by ops-github MCP and redirects to MCP tools", () => {
+    for (const cmd of [
+      "gh pr list",
+      "gh pr view",
+      "gh pr create",
+      "gh run list",
+      "gh issue list",
+      "gh release list",
+      "gh search code",
+      "gh api repos/o/r",
+      "gh pr merge --squash",
+    ]) {
+      const res = evaluate(cmd);
+      assert.equal(res.permission, "deny", cmd);
+      const ids = res.matches.map((m) => m.id);
+      assert.ok(ids.includes("gh-use-mcp"), cmd);
+      assert.match(
+        res.matches.find((m) => m.id === "gh-use-mcp")?.reason ?? "",
+        /ops-github MCP tools/,
+        cmd,
+      );
+    }
+
+    const repoDelete = evaluate("gh repo delete");
+    assert.equal(repoDelete.permission, "deny");
+    assert.ok(repoDelete.matches.some((m) => m.id === "gh-repo-delete"));
+
+    const mergeAdmin = evaluate("gh pr merge 12 --admin");
+    assert.equal(mergeAdmin.permission, "deny");
+    assert.ok(mergeAdmin.matches.some((m) => m.id === "gh-merge-admin"));
+  });
+
+  it("allows setup/version checks and keeps secret mutations at ask without gh-use-mcp", () => {
+    for (const cmd of ["gh auth status", "gh --version"]) {
+      const res = evaluate(cmd);
+      assert.equal(res.permission, "allow", cmd);
+      assert.deepEqual(res.matches, [], cmd);
+    }
+
+    const secretSet = evaluate("gh.exe secret set");
+    assert.equal(secretSet.permission, "ask");
+    assert.deepEqual(
+      secretSet.matches.map((m) => m.id),
+      ["gh-secret"],
+    );
   });
 });

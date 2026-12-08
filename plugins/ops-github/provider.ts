@@ -1659,40 +1659,17 @@ const shellRules: ShellRule[] = [
     reason: "Bypassing branch protection (--admin) is not allowed.",
   },
   {
-    id: "gh-pr-merge",
-    decision: "ask",
-    re: new RegExp(`${gh}pr\\s+merge\\b`, "i"),
-    reason: "Merging a pull request.",
-  },
-  {
-    id: "gh-api-mutation",
-    decision: "ask",
-    re: new RegExp(`${gh}api\\b.*(-X|--method)\\s*(POST|PUT|PATCH|DELETE)\\b`, "i"),
-    reason: "Mutating GitHub API call.",
+    id: "gh-use-mcp",
+    decision: "deny",
+    re: new RegExp(`${gh}(pr|issue|run|workflow|repo|release|search|project|api)(?=\\s|$)`, "i"),
+    reason:
+      "Use ops-github MCP tools instead of raw `gh` (`github_pr_list`, `github_pr_view`, `github_pr_checks`, `github_pr_create`, `github_pr_edit`, `github_pr_comment`, `github_pr_merge`, `github_issue_*`, `github_run_*`, `github_repo_*`, `github_release_list`, `github_search_code`, `github_project_*`, `github_api_get`). Keep `gh auth`, `gh --version`/`--help`, and `gh secret|variable` for setup and secrets.",
   },
   {
     id: "gh-secret",
     decision: "ask",
     re: new RegExp(`${gh}(secret|variable)\\s+(set|delete|remove)\\b`, "i"),
     reason: "Changing Actions secrets or variables.",
-  },
-  {
-    id: "gh-release-delete",
-    decision: "ask",
-    re: new RegExp(`${gh}release\\s+delete\\b`, "i"),
-    reason: "Deleting a release.",
-  },
-  {
-    id: "gh-repo-visibility",
-    decision: "ask",
-    re: new RegExp(`${gh}repo\\s+(edit\\b.*--visibility|archive|rename)\\b`, "i"),
-    reason: "Changing repository visibility/state.",
-  },
-  {
-    id: "gh-workflow-run",
-    decision: "ask",
-    re: new RegExp(`${gh}workflow\\s+(run|disable)\\b`, "i"),
-    reason: "Triggering or disabling a workflow.",
   },
 ];
 
