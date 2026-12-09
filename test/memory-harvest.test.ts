@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from "vitest";
 import { deepMerge, loadConfig } from "../packages/core/config.ts";
 import { userMemoryDigest } from "../packages/core/memory-digest.ts";
 import {
+  buildHarvestMessage,
   MEMORY_MARKER,
   recordHarvestPrompt,
   requestHarvest,
@@ -247,5 +248,65 @@ describe("user memory digest", () => {
     assert.match(digest, /Prefers pnpm/);
     assert.doesNotMatch(digest, /Prefers npm/);
     assert.doesNotMatch(digest, /PostgreSQL/);
+  });
+
+  it("prioritizes trait, mental_model, preference, and person over matter/project entries", () => {
+    process.env.OPS_MEMORY_FILE = join(dir, "priority-graph.json");
+    writeFileSync(
+      process.env.OPS_MEMORY_FILE,
+      JSON.stringify({
+        entities: [
+          ...Array.from({ length: 8 }, (_, idx) => ({
+            name: `A-matter-${idx}`,
+            type: "matter",
+            scope: "user",
+            observations: [{ text: `Case detail ${idx}`, at: "2026-12-08" }],
+          })),
+          {
+            name: "user-traits",
+            type: "trait",
+            scope: "user",
+            observations: [{ text: "Prefers autonomous end-to-end execution.", at: "2026-12-08" }],
+          },
+          {
+            name: "user-mental-models",
+            type: "mental_model",
+            scope: "user",
+            observations: [
+              { text: "Fixes recurring tooling friction in the suite.", at: "2026-12-08" },
+            ],
+          },
+          {
+            name: "user-prefs",
+            type: "preference",
+            scope: "user",
+            observations: [{ text: "Prefers concise direct replies.", at: "2026-12-08" }],
+          },
+          {
+            name: "z-person",
+            type: "person",
+            scope: "user",
+            observations: [{ text: "Uses Example Name.", at: "2026-12-08" }],
+          },
+        ],
+        relations: [],
+      }),
+    );
+    const digest = userMemoryDigest();
+    assert.match(digest, /user-traits \(trait\)/);
+    assert.match(digest, /user-mental-models \(mental_model\)/);
+    assert.match(digest, /user-prefs \(preference\)/);
+    assert.match(digest, /z-person \(person\)/);
+    assert.doesNotMatch(digest, /A-matter-7/);
+  });
+});
+
+describe("memory harvest message", () => {
+  it("guides recording user traits and mental models alongside facts", () => {
+    const msg = buildHarvestMessage();
+    assert.match(msg, /\[ops-memory\]/);
+    assert.match(msg, /\bpreference\b/);
+    assert.match(msg, /\btrait\b/);
+    assert.match(msg, /\bmental_model\b/);
   });
 });

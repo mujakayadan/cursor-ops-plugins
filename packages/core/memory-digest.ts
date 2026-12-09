@@ -8,6 +8,25 @@ const MAX_ENTITIES = 8;
 const MAX_OBS_PER_ENTITY = 4;
 const MAX_CHARS = 2000;
 
+const USER_TYPE_PRIORITY: Readonly<Record<string, number>> = {
+  trait: 0,
+  mental_model: 1,
+  preference: 2,
+  person: 3,
+  convention: 4,
+  decision: 5,
+  component: 6,
+  tool: 7,
+  project: 8,
+  matter: 9,
+  organization: 10,
+};
+const DEFAULT_TYPE_PRIORITY = 11;
+
+function typeRank(type: string | undefined): number {
+  return (type ? USER_TYPE_PRIORITY[type] : undefined) ?? DEFAULT_TYPE_PRIORITY;
+}
+
 interface Observation {
   text: string;
   at?: string;
@@ -114,7 +133,7 @@ function loadUserEntities(): Entity[] {
 export function userMemoryDigest(entities: Entity[] = loadUserEntities()): string {
   const picked = entities
     .slice()
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => typeRank(a.type) - typeRank(b.type) || a.name.localeCompare(b.name))
     .slice(0, MAX_ENTITIES);
   if (!picked.length) {
     return [

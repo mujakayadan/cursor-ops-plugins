@@ -16,7 +16,7 @@ The knowledge graph lives in `~/.ops/memory/memory.sqlite` (auto-migrating any l
 
 Reads (`memory_search`, `memory_query`, `memory_open`, `memory_status`) run without approval; `memory_remember` and `memory_forget` need approval for every call.
 
-Session start injects a compact **user-scope** digest automatically. After each user turn, an `[ops-memory]` harvest follow-up asks whether anything lasting from that turn belongs in the graph (disable with `memory.harvest.enabled: false` or `OPS_MEMORY_HARVEST=off`).
+Session start injects a compact **user-scope** digest automatically (prioritizing `trait`, `mental_model`, `preference`, and `person` nodes before alphabetical `convention`, `tool`, or `matter` entries within the 8-entity budget). After each user turn, an `[ops-memory]` harvest follow-up asks whether anything lasting from that turn belongs in the graph (disable with `memory.harvest.enabled: false` or `OPS_MEMORY_HARVEST=off`).
 
 ## Recall
 
@@ -27,7 +27,7 @@ Use `memory_query` for structured lookups: combine FTS5 `text`, `type`, `scope`,
 ## Record
 
 Remember what a later conversation would otherwise have to rediscover or ask:
-- lasting facts, preferences, traits, and mental models about the user (scope `user`), such as a mailing address, preferred name, or workflow preferences they stated for later use;
+- lasting facts, preferences, traits, and mental models about the user (scope `user`), such as preferred names, mailing addresses, communication style, autonomy/workflow preferences, engineering trade-offs, and recurring values explicitly shown or stated for future sessions (never invent speculative psychology);
 - lasting user preferences (scope `user`) that go beyond the profile's expertise level, which `control_profile_set` (ops-control) stores;
 - decisions with their reason (`decision`), linked to the components they shape;
 - conventions the code doesn't show (`convention`), such as the release flow or naming rules;

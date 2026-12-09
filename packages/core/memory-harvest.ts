@@ -99,7 +99,7 @@ export function buildHarvestMessage(): string {
   return [
     `${MEMORY_MARKER} Harvest lasting knowledge from this turn only (not the whole chat).`,
     "",
-    "Follow the `memory` skill. If this turn stated facts a later conversation would otherwise rediscover — user facts (scope `user`), project decisions/conventions (`project:<owner>/<repo>`), or global components/oss-projects — call `memory_remember` once with atomic present-tense observations (and `memory_forget` for replaced facts). Credentials are rejected; do not dump the transcript.",
+    "Follow the `memory` skill. If this turn revealed facts a later conversation would otherwise rediscover — user profile knowledge (scope `user`: `fact`, working/communication `preference`, behavioral `trait`, or `mental_model`), project decisions/conventions (`project:<owner>/<repo>`), or global components/oss-projects — call `memory_remember` once with atomic present-tense observations (and `memory_forget` for replaced facts). Credentials are rejected; do not dump the transcript.",
     "If nothing lasting belongs in the graph, reply with one short line that says so and stop.",
   ].join("\n");
 }
