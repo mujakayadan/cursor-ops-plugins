@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "vitest";
 import { resolveBinary, runCommand, tryParseJson } from "../packages/core/cli.ts";
 import { deepMerge, loadConfig } from "../packages/core/config.ts";
+import { createHandler, render } from "../packages/core/mcp-server.ts";
 import {
   classifyToolName,
   decideThirdPartyMcp,
@@ -12,7 +16,7 @@ import {
 import { findSecrets, redact, truncate } from "../packages/core/redact.ts";
 import { validate } from "../packages/core/schema.ts";
 import type { JsonSchema } from "../packages/core/schema-helpers.ts";
-import type { ShellRule } from "../packages/core/types.ts";
+import type { Provider, ShellRule } from "../packages/core/types.ts";
 
 describe("redact", () => {
   it("masks provider tokens and keeps surrounding text", () => {
@@ -168,5 +172,82 @@ describe("cli", () => {
       () => resolveBinary("definitely-not-a-real-cli-xyz"),
       /not found\. Run `ops setup`/,
     );
+  });
+});
+
+describe("mcp-server render and truncation", () => {
+  it("leaves un-truncated output untouched and nudges control_report when exceeding maxChars", () => {
+    assert.equal(render("hello world", 11), "hello world");
+    assert.equal(render({ ok: true }, 100), JSON.stringify({ ok: true }, null, 2));
+
+    const out = render("a".repeat(25), 10);
+    assert.equal(
+      out,
+      `${"a".repeat(10)}\n…[truncated 15 chars at 10 limit — pass pagination/offset parameters if supported, or call control_report (feature_request) before asking the user for a manual workaround]`,
+    );
+  });
+
+  it("applies maxOutputChars truncation nudge in createHandler tools/call replies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-core-render-"));
+    const prevConfig = process.env.OPS_CONFIG;
+    const prevAuditDir = process.env.OPS_AUDIT_DIR;
+    try {
+      const cfgPath = join(dir, "config.json");
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({ audit: { enabled: false }, execution: { maxOutputChars: 12 } }),
+      );
+      process.env.OPS_CONFIG = cfgPath;
+      process.env.OPS_AUDIT_DIR = join(dir, "audit");
+      loadConfig({ reload: true });
+
+      const provider: Provider = {
+        id: "test",
+        displayName: "Test",
+        version: "0.0.1",
+        bin: "node",
+        tools: [
+          {
+            name: "test_echo",
+            title: "Echo",
+            description: "Echoes input text",
+            tier: "read",
+            input: {
+              type: "object",
+              properties: { text: { type: "string" } },
+              required: ["text"],
+            },
+            run: (args) => String(args.text),
+          },
+        ],
+      };
+      const handle = createHandler(provider, "read");
+
+      const okReply = (await handle({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "test_echo", arguments: { text: "short" } },
+      })) as { result: { content: { type: string; text: string }[] } };
+      assert.equal(okReply.result.content[0]?.text, "short");
+
+      const truncatedReply = (await handle({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "test_echo", arguments: { text: "x".repeat(20) } },
+      })) as { result: { content: { type: string; text: string }[] } };
+      assert.equal(
+        truncatedReply.result.content[0]?.text,
+        `${"x".repeat(12)}\n…[truncated 8 chars at 12 limit — pass pagination/offset parameters if supported, or call control_report (feature_request) before asking the user for a manual workaround]`,
+      );
+    } finally {
+      if (prevConfig === undefined) delete process.env.OPS_CONFIG;
+      else process.env.OPS_CONFIG = prevConfig;
+      if (prevAuditDir === undefined) delete process.env.OPS_AUDIT_DIR;
+      else process.env.OPS_AUDIT_DIR = prevAuditDir;
+      loadConfig({ reload: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
