@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { describe, it, vi } from "vitest";
+import { deepMerge, loadConfig } from "../packages/core/config.ts";
+import { callTool, toolsForTier } from "../packages/core/mcp-server.ts";
+import { ToolError as CoreToolError } from "../packages/core/schema-helpers.ts";
 import {
   buildCreateThreadFrame,
   createThread,
   getDocumentText,
   getThreadStatus,
+  listMessages,
+  type PaginatedSlice,
   replyToThread,
+  saveDocumentText,
   uploadFile,
   waitForThread,
 } from "../plugins/ops-inhouse/client.ts";
@@ -620,6 +626,255 @@ describe("getThreadStatus, waitForThread, and getDocumentText", () => {
       }
     });
   });
+
+  it("getDocumentText preserves <=45k payloads and slices >45k or paginated payloads", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      const longText = `${"A".repeat(45_000)}${"B".repeat(45_000)}${"C".repeat(2_000)}`;
+      let payload: unknown = { docId: "doc-exact", text: "X".repeat(45_000) };
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      try {
+        const exact = await getDocumentText(threadId, "doc-exact", undefined, env);
+        assert.deepEqual(exact, { docId: "doc-exact", text: "X".repeat(45_000) });
+
+        payload = {
+          docId: "doc-big",
+          version: 3,
+          title: "Long Motion",
+          markdown: longText,
+        };
+        const page1 = (await getDocumentText(threadId, "doc-big", 3, env)) as PaginatedSlice;
+        assert.equal(page1.docId, "doc-big");
+        assert.equal(page1.version, 3);
+        assert.equal(page1.title, "Long Motion");
+        assert.equal("markdown" in page1, false);
+        assert.equal(page1.offset, 0);
+        assert.equal(page1.limit, 45_000);
+        assert.equal(page1.totalChars, 92_000);
+        assert.equal(page1.returnedChars, 45_000);
+        assert.equal(page1.hasMore, true);
+        assert.equal(page1.nextOffset, 45_000);
+        assert.equal(page1.text, "A".repeat(45_000));
+
+        const page2 = (await getDocumentText(threadId, "doc-big", 3, env, {
+          offset: page1.nextOffset ?? 0,
+        })) as PaginatedSlice;
+        assert.equal(page2.offset, 45_000);
+        assert.equal(page2.returnedChars, 45_000);
+        assert.equal(page2.hasMore, true);
+        assert.equal(page2.nextOffset, 90_000);
+        assert.equal(page2.text, "B".repeat(45_000));
+
+        const page3 = (await getDocumentText(threadId, "doc-big", 3, env, {
+          offset: page2.nextOffset ?? 0,
+          limit: 5_000,
+        })) as PaginatedSlice;
+        assert.equal(page3.offset, 90_000);
+        assert.equal(page3.limit, 5_000);
+        assert.equal(page3.returnedChars, 2_000);
+        assert.equal(page3.hasMore, false);
+        assert.equal(page3.nextOffset, null);
+        assert.equal(page3.text, "C".repeat(2_000));
+
+        payload = { docId: "doc-small", content: "Hello world" };
+        const manualSmall = (await getDocumentText(threadId, "doc-small", undefined, env, {
+          offset: 6,
+          limit: 5,
+        })) as PaginatedSlice;
+        assert.deepEqual(manualSmall, {
+          docId: "doc-small",
+          offset: 6,
+          limit: 5,
+          totalChars: 11,
+          returnedChars: 5,
+          hasMore: false,
+          nextOffset: null,
+          text: "world",
+        });
+
+        await assert.rejects(
+          () => getDocumentText(threadId, "doc-small", undefined, env, { offset: -1 }),
+          (err: unknown) => err instanceof ToolError && err.message.includes("offset"),
+        );
+        await assert.rejects(
+          () => getDocumentText(threadId, "doc-small", undefined, env, { limit: 50_001 }),
+          (err: unknown) => err instanceof ToolError && err.message.includes("limit"),
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("listMessages preserves small payloads and paginates large or explicit slices", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      let payload: unknown = { messages: [{ role: "assistant", content: "Short reply" }] };
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      try {
+        const small = await listMessages(threadId, "ops", env);
+        assert.deepEqual(small, { messages: [{ role: "assistant", content: "Short reply" }] });
+
+        payload = {
+          thread_id: threadId,
+          messages: [{ role: "assistant", content: "M".repeat(48_000) }],
+        };
+        const expectedSerialized = JSON.stringify(payload, null, 2);
+        const autoSlice = (await listMessages(threadId, "ops", env)) as PaginatedSlice;
+        assert.equal("messages" in autoSlice, false);
+        assert.equal(autoSlice.thread_id, threadId);
+        assert.equal(autoSlice.offset, 0);
+        assert.equal(autoSlice.limit, 45_000);
+        assert.equal(autoSlice.totalChars, expectedSerialized.length);
+        assert.equal(autoSlice.returnedChars, 45_000);
+        assert.equal(autoSlice.hasMore, true);
+        assert.equal(autoSlice.nextOffset, 45_000);
+        assert.equal(autoSlice.text, expectedSerialized.slice(0, 45_000));
+
+        const tail = (await listMessages(threadId, "ops", env, {
+          offset: autoSlice.nextOffset ?? 0,
+          limit: 10_000,
+        })) as PaginatedSlice;
+        assert.equal(tail.hasMore, false);
+        assert.equal(tail.nextOffset, null);
+        assert.equal(tail.text, expectedSerialized.slice(45_000));
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("saveDocumentText writes full UTF-8 document to disk and enforces path scope", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      const bodyText = `Demand §1 — ${"D".repeat(50_000)}`;
+      let payload: unknown = { doc_id: "doc-save", body: bodyText };
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      const prevOpsHome = process.env.OPS_HOME;
+      const prevToken = process.env.INHOUSE_ACCESS_TOKEN;
+      process.env.OPS_HOME = env.OPS_HOME;
+      process.env.INHOUSE_ACCESS_TOKEN = env.INHOUSE_ACCESS_TOKEN;
+
+      try {
+        const outPath = join(dir, "nested", "letters", "demand.md");
+        const res = await saveDocumentText(threadId, "doc-save", outPath, 4, env);
+        assert.deepEqual(res, {
+          saved: true,
+          path: normalize(outPath),
+          bytes: Buffer.byteLength(bodyText, "utf8"),
+          chars: bodyText.length,
+          version: 4,
+        });
+        assert.ok(res.bytes > res.chars);
+        assert.equal(readFileSync(outPath, "utf8"), bodyText);
+
+        await assert.rejects(
+          () => saveDocumentText(threadId, "doc-save", join(dir, "ops-home", "leak.txt"), 1, env),
+          (err: unknown) => err instanceof ToolError && err.message.includes("ops home directory"),
+        );
+
+        const allowedRoot = join(dir, "allowed");
+        const cfg = deepMerge(loadConfig(), {
+          providers: { inhouse: { scope: { allowedRoots: [allowedRoot] } } },
+        });
+        const writeTools = toolsForTier(inhouse, "write", cfg);
+
+        payload = { doc_id: "doc-save", text: "Scoped content" };
+        const scopedTarget = join(allowedRoot, "sub", "letter.txt");
+        const mcpRes = await callTool(
+          inhouse,
+          writeTools,
+          "inhouse_document_save",
+          { threadId, docId: "doc-save", outPath: scopedTarget },
+          cfg,
+        );
+        assert.deepEqual(mcpRes, {
+          saved: true,
+          path: normalize(scopedTarget),
+          bytes: Buffer.byteLength("Scoped content", "utf8"),
+          chars: "Scoped content".length,
+        });
+        assert.equal(readFileSync(scopedTarget, "utf8"), "Scoped content");
+
+        await assert.rejects(
+          () =>
+            callTool(
+              inhouse,
+              writeTools,
+              "inhouse_document_save",
+              { threadId, docId: "doc-save", outPath: "relative/out.txt" },
+              cfg,
+            ),
+          (err: unknown) => err instanceof CoreToolError && /must be absolute/.test(err.message),
+        );
+        await assert.rejects(
+          () =>
+            callTool(
+              inhouse,
+              writeTools,
+              "inhouse_document_save",
+              { threadId, docId: "doc-save", outPath: `${allowedRoot}/../escape.txt` },
+              cfg,
+            ),
+          (err: unknown) =>
+            err instanceof CoreToolError && /must not contain '\.\.'/.test(err.message),
+        );
+        await assert.rejects(
+          () =>
+            callTool(
+              inhouse,
+              writeTools,
+              "inhouse_document_save",
+              { threadId, docId: "doc-save", outPath: join(dir, "outside.txt") },
+              cfg,
+            ),
+          (err: unknown) =>
+            err instanceof CoreToolError && /Scope policy:.*allowedRoots/.test(err.message),
+        );
+        await assert.rejects(
+          () =>
+            callTool(
+              inhouse,
+              writeTools,
+              "inhouse_document_save",
+              { threadId, docId: "doc-save" },
+              cfg,
+            ),
+          (err: unknown) => err instanceof CoreToolError && /outPath is required/.test(err.message),
+        );
+      } finally {
+        if (prevOpsHome === undefined) delete process.env.OPS_HOME;
+        else process.env.OPS_HOME = prevOpsHome;
+        if (prevToken === undefined) delete process.env.INHOUSE_ACCESS_TOKEN;
+        else process.env.INHOUSE_ACCESS_TOKEN = prevToken;
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
 });
 
 describe("replyToThread with shared WS helper", () => {
@@ -723,6 +978,7 @@ describe("ops-inhouse provider thread lifecycle registration", () => {
     assert.equal(byName.get("inhouse_thread_status")?.tier, "read");
     assert.equal(byName.get("inhouse_thread_wait")?.tier, "read");
     assert.equal(byName.get("inhouse_document_get")?.tier, "read");
+    assert.equal(byName.get("inhouse_document_save")?.tier, "write");
 
     const create = byName.get("inhouse_thread_create");
     assert.equal(
@@ -731,12 +987,24 @@ describe("ops-inhouse provider thread lifecycle registration", () => {
     );
     assert.equal(create?.summarize?.({}), "create new Inhouse thread");
 
+    const save = byName.get("inhouse_document_save");
+    assert.equal(
+      save?.summarize?.({
+        threadId: "12345678-1234-1234-1234-123456789012",
+        docId: "doc-9",
+        outPath: "/tmp/letter.txt",
+      }),
+      "save Inhouse document doc-9 to /tmp/letter.txt",
+    );
+
     const readInst = inhouse.instructions?.read ?? "";
     const writeInst = inhouse.instructions?.write ?? "";
     assert.ok(readInst.includes("inhouse_thread_wait"));
     assert.ok(readInst.includes("inhouse_document_get"));
+    assert.ok(readInst.includes("offset"));
     assert.ok(writeInst.includes("inhouse_thread_create"));
     assert.ok(writeInst.includes("inhouse_thread_wait"));
+    assert.ok(writeInst.includes("inhouse_document_save"));
     assert.equal(/Creating a brand-new chat may still need/i.test(writeInst), false);
   });
 });
