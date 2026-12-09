@@ -58,19 +58,6 @@ export interface MemoryConfig {
   harvest: MemoryHarvestConfig;
 }
 
-export interface SessionTokenMonitorConfig {
-  /** Enable context token monitoring and handoff prompts for supported harnesses. */
-  enabled: boolean;
-  /** Context token count at which `beforePrompt` injects a milestone/handoff warning. */
-  warningTokens: number;
-  /** Context token count at which `stop` triggers a one-shot handoff follow-up. */
-  handoffTokens: number;
-}
-
-export interface SessionConfig {
-  tokenMonitor: SessionTokenMonitorConfig;
-}
-
 export interface Config {
   audit: { enabled: boolean; dir: string | null; maxFieldChars: number };
   execution: { timeoutMs: number; maxOutputChars: number };
@@ -80,7 +67,6 @@ export interface Config {
   prompts: { blockSecrets: boolean };
   review: ReviewConfig;
   memory: MemoryConfig;
-  session: SessionConfig;
   suite: { disabledPlugins: string[] };
 }
 

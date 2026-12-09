@@ -50,24 +50,11 @@ const DEFAULTS: Config = {
   memory: {
     harvest: { enabled: true, maxRounds: 1 },
   },
-  session: {
-    tokenMonitor: { enabled: true, warningTokens: 200000, handoffTokens: 320000 },
-  },
   suite: { disabledPlugins: [] },
 };
 
 export function memoryHarvestDir(): string {
   return process.env.OPS_MEMORY_HARVEST_DIR || join(opsHome(), "memory-harvest");
-}
-
-export function sessionMonitorDir(): string {
-  return process.env.OPS_SESSION_MONITOR_DIR || join(opsHome(), "session-monitor");
-}
-
-export function transcriptRootDir(): string {
-  return (
-    process.env.OPS_ANTIGRAVITY_BRAIN_DIR || join(homedir(), ".gemini", "antigravity", "brain")
-  );
 }
 
 const PROVIDER_DEFAULTS: ProviderConfig = {

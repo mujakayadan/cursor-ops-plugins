@@ -14,7 +14,6 @@ import type { CanonicalHookInput, Config } from "../packages/core/types.ts";
 import { remember } from "../plugins/ops-memory/graph.ts";
 
 const REVIEW_MARKER = "[ops-review]";
-const SESSION_MARKER = "[ops-session]";
 
 let dir: string;
 let cfg: Config;
@@ -64,16 +63,11 @@ describe("memory harvest", () => {
     assert.deepEqual(second, first);
   });
 
-  it("does not harvest ops-review, ops-session, or harvest follow-ups", () => {
+  it("does not harvest ops-review or harvest follow-ups", () => {
     recordHarvestPrompt(turn({ event: "beforePrompt", prompt: "Prefer pnpm" }), cfg);
     assert.ok(stop().followupMessage);
     recordHarvestPrompt(
       turn({ event: "beforePrompt", prompt: `${REVIEW_MARKER} Automatic review` }),
-      cfg,
-    );
-    assert.deepEqual(stop(1), {});
-    recordHarvestPrompt(
-      turn({ event: "beforePrompt", prompt: `${SESSION_MARKER} Session context reached` }),
       cfg,
     );
     assert.deepEqual(stop(1), {});

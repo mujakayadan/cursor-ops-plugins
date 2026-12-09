@@ -267,7 +267,7 @@ Releases run via `.github/workflows/release.yml` on `main`: when a promote PR (`
 
 ## Sessions
 
-Every supported harness keeps local sessions tied to the workspace folder opened on your machine. Keep each topic in its own folder under a dedicated code root rather than moving or renaming active workspace folders, and avoid opening a parent shelf folder as one mixed workspace. When two agents work in the same repository at the same time, isolate the second agent in a linked worktree (`ops worktree add`) rather than sharing a working tree. The `workspace-sessions` skill (`ops-core`) documents local vs. remote agent sessions across harnesses. On Antigravity, `ops-core` monitors context token usage from the active session transcript, injecting a one-time warning at `session.tokenMonitor.warningTokens` (`200000`) and a one-shot `stop` handoff prompt at `session.tokenMonitor.handoffTokens` (`320000`); disable with `session.tokenMonitor.enabled: false` or `OPS_SESSION_LIMIT=off`.
+Every supported harness keeps local sessions tied to the workspace folder opened on your machine. Keep each topic in its own folder under a dedicated code root rather than moving or renaming active workspace folders, and avoid opening a parent shelf folder as one mixed workspace. When two agents work in the same repository at the same time, isolate the second agent in a linked worktree (`ops worktree add`) rather than sharing a working tree. The `workspace-sessions` skill (`ops-core`) documents local vs. remote agent sessions across harnesses.
 
 ## Providers
 
@@ -466,7 +466,6 @@ See [config.example.json](config.example.json) for defaults.
 | `review.enabled` / `review.lenses.{security,performance,standards,docs}` | `true` / `true` | Turn-end review toggles (`OPS_REVIEW=off` disables for a session) |
 | `review.maxRounds` / `minChangedLines` / `maxFiles` / `ignore` | `1` / `3` / `30` / `[]` | Review thresholds and ignored path regexes |
 | `memory.harvest.enabled` / `memory.harvest.maxRounds` | `true` / `1` | Turn-end knowledge graph harvest (`OPS_MEMORY_HARVEST=off` disables for a session) |
-| `session.tokenMonitor.{enabled,warningTokens,handoffTokens}` | `true` / `200000` / `320000` | Antigravity context token warning and one-shot handoff thresholds (`OPS_SESSION_LIMIT=off` disables for a session) |
 | `audit.{enabled,dir}` | `true`, `~/.ops/audit` | Redacted JSONL audit log settings |
 | `suite.disabledPlugins` | `[]` | Plugins omitted by suite compilation/status (`ops-core` and `ops-control` always load) |
 

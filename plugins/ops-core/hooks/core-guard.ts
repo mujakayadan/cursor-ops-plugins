@@ -9,7 +9,6 @@ import {
   strictest,
 } from "../lib/core/policy.ts";
 import { findSecrets, truncate } from "../lib/core/redact.ts";
-import { sessionMonitorBeforePrompt, sessionMonitorStop } from "../lib/core/session-monitor.ts";
 import type {
   CanonicalHookInput,
   CanonicalHookResult,
@@ -62,18 +61,13 @@ runHook(
     beforePrompt(payload) {
       const cfg = loadConfig();
       const kinds = cfg.prompts.blockSecrets ? findSecrets(payload.prompt) : [];
-      if (kinds.length) {
-        audit({ source: "hook", event: "beforePrompt", blocked: true, kinds });
-        return {
-          decision: "deny",
-          continue: false,
-          userMessage: `Your prompt looks like it contains credentials (${kinds.join(", ")}). Remove them and reference a profile or env var instead.`,
-        };
-      }
-      const session = sessionMonitorBeforePrompt(payload, cfg);
-      return session.additionalContext
-        ? { continue: true, additionalContext: session.additionalContext }
-        : { continue: true };
+      if (!kinds.length) return { continue: true };
+      audit({ source: "hook", event: "beforePrompt", blocked: true, kinds });
+      return {
+        decision: "deny",
+        continue: false,
+        userMessage: `Your prompt looks like it contains credentials (${kinds.join(", ")}). Remove them and reference a profile or env var instead.`,
+      };
     },
 
     beforeShell(payload) {
@@ -145,10 +139,6 @@ runHook(
         conversation: payload.conversationId,
       });
       return {};
-    },
-
-    stop(payload) {
-      return sessionMonitorStop(payload, loadConfig());
     },
   },
   { failClosed: ["beforeShell", "beforeMcp"] },
