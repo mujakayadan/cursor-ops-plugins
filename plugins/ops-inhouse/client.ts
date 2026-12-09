@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { opsHome } from "./lib/core/config.ts";
 import { checkPath, isWithinRoot } from "./lib/core/paths.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
@@ -20,6 +20,22 @@ const STORAGE_ID_MAX = 20;
 const DEFAULT_PAGE_LIMIT = 45_000;
 const MAX_PAGE_LIMIT = 50_000;
 const MAX_FALLBACK_METADATA_CHARS = 1_000;
+const SCAN_MAX_ITEMS = 50;
+const SCAN_MAX_PLACEHOLDER_SNIPPETS = 3;
+const SCAN_SNIPPET_MAX_CHARS = 200;
+const MIME_BY_EXTENSION: Record<string, string> = {
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".json": "application/json",
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".doc": "application/msword",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
 const TEXT_FIELDS = ["text", "content", "markdown", "body"] as const;
 const PAGINATION_KEYS = new Set([
   "offset",
@@ -546,6 +562,45 @@ export interface SaveDocumentResult {
   version?: number | string;
 }
 
+export interface DocumentScanSnippet {
+  line: number;
+  text: string;
+}
+
+export interface DocumentScanPlaceholder {
+  placeholder: string;
+  count: number;
+  snippets: DocumentScanSnippet[];
+}
+
+export interface DocumentScanTodo {
+  marker: "TODO" | "FIXME" | "XXX";
+  line: number;
+  snippet: string;
+}
+
+export interface DocumentScanDraftingSection {
+  heading: string;
+  line: number;
+  items: DocumentScanSnippet[];
+}
+
+export interface DocumentScanResult {
+  threadId: string;
+  docId: string;
+  version?: number | string;
+  title?: string;
+  totalChars: number;
+  placeholderCount: number;
+  todoCount: number;
+  draftingNoteCount: number;
+  hasUnresolvedItems: boolean;
+  truncatedScanItems: number;
+  placeholders: DocumentScanPlaceholder[];
+  todos: DocumentScanTodo[];
+  draftingNotes: DocumentScanDraftingSection[];
+}
+
 function validatePagination(options?: PaginationOptions): void {
   if (!options) return;
   if (options.offset !== undefined && (!Number.isInteger(options.offset) || options.offset < 0)) {
@@ -834,6 +889,295 @@ export async function saveDocumentText(
   };
 }
 
+function makeScanSnippet(
+  lineText: string,
+  matchIndex?: number,
+  maxChars = SCAN_SNIPPET_MAX_CHARS,
+): string {
+  const trimmed = lineText.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  if (matchIndex === undefined) {
+    return `${trimmed.slice(0, maxChars - 1)}…`;
+  }
+  const leadingTrim = lineText.length - lineText.trimStart().length;
+  const rel = Math.max(0, matchIndex - leadingTrim);
+  const half = Math.floor(maxChars / 2);
+  let start = Math.max(0, rel - half);
+  let end = start + maxChars;
+  if (end > trimmed.length) {
+    end = trimmed.length;
+    start = Math.max(0, end - maxChars);
+  }
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < trimmed.length ? "…" : "";
+  return `${prefix}${trimmed.slice(start, end)}${suffix}`;
+}
+
+const MUSTACHE_PLACEHOLDER_RE = /\{\{[^{}\r\n]{1,120}\}\}/g;
+const BRACKET_PLACEHOLDER_RE = /\[[^[\]\r\n]{1,120}\]/g;
+const LIST_PREFIX_RE = /^\s*(?:[-*+]|\d+[.)])\s+$/;
+const TODO_MARKER_RE = /\b(TODO|FIXME|XXX)\b/gi;
+const HASH_HEADING_RE = /^\s*(#{1,6})\s+(.+?)\s*$/;
+const DRAFTING_HEADING_TEXT_RE =
+  /\b(drafting\s+notes?|open\s+questions?|clarifying\s+questions?)\b/i;
+const STANDALONE_DRAFTING_HEADING_RE =
+  /^\s*(?:\*{1,2}|_{1,2})?(drafting\s+notes?|open\s+questions?|clarifying\s+questions?)(?:\s+(?:for|to|from|&|and)\b[^.!?\r\n]{0,60})?(?:\*{1,2}|_{1,2})?\s*:?\s*$/i;
+const HORIZONTAL_RULE_RE = /^\s*(?:---+|\*\*\*+|===+)\s*$/;
+const BULLET_LINE_RE = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/;
+
+function isMarkdownBracketNonPlaceholder(
+  line: string,
+  start: number,
+  end: number,
+  inner: string,
+): boolean {
+  if (!inner.trim() || inner.startsWith("^")) return true;
+  const nextChar = line[end];
+  if (nextChar === "(" || nextChar === "[") return true;
+  if (start > 0 && line[start - 1] === "]") return true;
+  const prefix = line.slice(0, start);
+  if (nextChar === ":" && prefix.trim() === "") return true;
+  if ((inner === " " || inner === "x" || inner === "X") && LIST_PREFIX_RE.test(prefix)) {
+    return true;
+  }
+  return false;
+}
+
+function collectLinePlaceholders(line: string): { token: string; index: number }[] {
+  const hits: { token: string; index: number }[] = [];
+  MUSTACHE_PLACEHOLDER_RE.lastIndex = 0;
+  let m: RegExpExecArray | null = MUSTACHE_PLACEHOLDER_RE.exec(line);
+  while (m !== null) {
+    hits.push({ token: m[0], index: m.index });
+    m = MUSTACHE_PLACEHOLDER_RE.exec(line);
+  }
+  BRACKET_PLACEHOLDER_RE.lastIndex = 0;
+  m = BRACKET_PLACEHOLDER_RE.exec(line);
+  while (m !== null) {
+    const token = m[0];
+    const start = m.index;
+    const end = start + token.length;
+    const inner = token.slice(1, -1);
+    if (!isMarkdownBracketNonPlaceholder(line, start, end, inner)) {
+      hits.push({ token, index: start });
+    }
+    m = BRACKET_PLACEHOLDER_RE.exec(line);
+  }
+  hits.sort((a, b) => a.index - b.index);
+  return hits;
+}
+
+function matchDraftingHeading(line: string): { heading: string; level: number } | null {
+  const hashMatch = HASH_HEADING_RE.exec(line);
+  if (hashMatch) {
+    const hashes = hashMatch[1] ?? "";
+    const headingText = hashMatch[2] ?? "";
+    if (DRAFTING_HEADING_TEXT_RE.test(headingText)) {
+      return { heading: makeScanSnippet(line), level: hashes.length };
+    }
+    return null;
+  }
+  if (STANDALONE_DRAFTING_HEADING_RE.test(line)) {
+    return { heading: makeScanSnippet(line), level: 0 };
+  }
+  return null;
+}
+
+function scanRawDocumentText(text: string): {
+  totalChars: number;
+  placeholderCount: number;
+  todoCount: number;
+  draftingNoteCount: number;
+  hasUnresolvedItems: boolean;
+  truncatedScanItems: number;
+  placeholders: DocumentScanPlaceholder[];
+  todos: DocumentScanTodo[];
+  draftingNotes: DocumentScanDraftingSection[];
+} {
+  const lines = text.split(/\r?\n/);
+  const placeholderMap = new Map<string, DocumentScanPlaceholder>();
+  let placeholderCount = 0;
+
+  const todos: DocumentScanTodo[] = [];
+  let todoCount = 0;
+
+  const allSections: DocumentScanDraftingSection[] = [];
+  let activeSection: {
+    section: DocumentScanDraftingSection;
+    level: number;
+    sawBlank: boolean;
+  } | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNum = i + 1;
+    const line = lines[i] ?? "";
+
+    for (const hit of collectLinePlaceholders(line)) {
+      placeholderCount += 1;
+      const existing = placeholderMap.get(hit.token);
+      if (existing) {
+        existing.count += 1;
+        if (existing.snippets.length < SCAN_MAX_PLACEHOLDER_SNIPPETS) {
+          const snippet = makeScanSnippet(line, hit.index);
+          if (!existing.snippets.some((s) => s.line === lineNum && s.text === snippet)) {
+            existing.snippets.push({ line: lineNum, text: snippet });
+          }
+        }
+      } else {
+        placeholderMap.set(hit.token, {
+          placeholder: hit.token,
+          count: 1,
+          snippets: [{ line: lineNum, text: makeScanSnippet(line, hit.index) }],
+        });
+      }
+    }
+
+    TODO_MARKER_RE.lastIndex = 0;
+    let todoMatch = TODO_MARKER_RE.exec(line);
+    while (todoMatch !== null) {
+      todoCount += 1;
+      if (todos.length < SCAN_MAX_ITEMS) {
+        const marker = (todoMatch[1] ?? "TODO").toUpperCase() as DocumentScanTodo["marker"];
+        todos.push({
+          marker,
+          line: lineNum,
+          snippet: makeScanSnippet(line, todoMatch.index),
+        });
+      }
+      todoMatch = TODO_MARKER_RE.exec(line);
+    }
+
+    const headingHit = matchDraftingHeading(line);
+    if (headingHit) {
+      const section: DocumentScanDraftingSection = {
+        heading: headingHit.heading,
+        line: lineNum,
+        items: [],
+      };
+      allSections.push(section);
+      activeSection = { section, level: headingHit.level, sawBlank: false };
+      continue;
+    }
+
+    if (!activeSection) continue;
+
+    if (HORIZONTAL_RULE_RE.test(line)) {
+      activeSection = null;
+      continue;
+    }
+
+    const otherHashHeading = HASH_HEADING_RE.exec(line);
+    if (otherHashHeading) {
+      const level = (otherHashHeading[1] ?? "").length;
+      if (activeSection.level === 0 || level <= activeSection.level) {
+        activeSection = null;
+        continue;
+      }
+    }
+
+    if (!line.trim()) {
+      activeSection.sawBlank = true;
+      continue;
+    }
+
+    const bulletMatch = BULLET_LINE_RE.exec(line);
+    if (bulletMatch) {
+      activeSection.sawBlank = false;
+      activeSection.section.items.push({
+        line: lineNum,
+        text: makeScanSnippet(bulletMatch[1] ?? line),
+      });
+      continue;
+    }
+
+    if (activeSection.level === 0 && activeSection.sawBlank) {
+      activeSection = null;
+      continue;
+    }
+
+    activeSection.sawBlank = false;
+    activeSection.section.items.push({
+      line: lineNum,
+      text: makeScanSnippet(line),
+    });
+  }
+
+  const sortedPlaceholders = [...placeholderMap.values()].sort((a, b) => b.count - a.count);
+  const placeholders = sortedPlaceholders.slice(0, SCAN_MAX_ITEMS);
+  const omittedPlaceholders = Math.max(0, sortedPlaceholders.length - placeholders.length);
+  const omittedTodos = Math.max(0, todoCount - todos.length);
+
+  let draftingNoteCount = 0;
+  let remainingNoteItems = SCAN_MAX_ITEMS;
+  const draftingNotes: DocumentScanDraftingSection[] = [];
+  let omittedNoteItems = 0;
+
+  for (const section of allSections) {
+    draftingNoteCount += Math.max(1, section.items.length);
+    if (section.items.length === 0) {
+      if (remainingNoteItems > 0) {
+        draftingNotes.push(section);
+        remainingNoteItems -= 1;
+      } else {
+        omittedNoteItems += 1;
+      }
+      continue;
+    }
+    if (remainingNoteItems <= 0) {
+      omittedNoteItems += section.items.length;
+      continue;
+    }
+    const keptItems = section.items.slice(0, remainingNoteItems);
+    omittedNoteItems += section.items.length - keptItems.length;
+    remainingNoteItems -= keptItems.length;
+    draftingNotes.push({
+      heading: section.heading,
+      line: section.line,
+      items: keptItems,
+    });
+  }
+
+  const hasUnresolvedItems = placeholderCount > 0 || todoCount > 0 || draftingNoteCount > 0;
+  const truncatedScanItems = omittedPlaceholders + omittedTodos + omittedNoteItems;
+
+  return {
+    totalChars: text.length,
+    placeholderCount,
+    todoCount,
+    draftingNoteCount,
+    hasUnresolvedItems,
+    truncatedScanItems,
+    placeholders,
+    todos,
+    draftingNotes,
+  };
+}
+
+/**
+ * Fetch full document text in memory without MCP output truncation and deterministically extract
+ * placeholders, TODO/FIXME/XXX markers, and Drafting Notes / Open Questions / Clarifying Questions.
+ */
+export async function scanDocumentText(
+  threadId: string,
+  docId: string,
+  version?: number | string,
+  env?: NodeJS.ProcessEnv,
+): Promise<DocumentScanResult> {
+  const id = requireSafeId(threadId, "threadId");
+  const doc = requireSafeId(docId, "docId");
+  const data = await fetchDocumentText(id, doc, version, env);
+  const { text, metadata } = extractTextPayload(data);
+  const title = optionalString(metadata.title);
+  const scanned = scanRawDocumentText(text);
+  return {
+    threadId: id,
+    docId: doc,
+    ...(version !== undefined ? { version } : {}),
+    ...(title ? { title: title.slice(0, SCAN_SNIPPET_MAX_CHARS) } : {}),
+    ...scanned,
+  };
+}
+
 interface PresignResponse {
   url?: string;
   upload_url?: string;
@@ -868,6 +1212,8 @@ function pickStorageId(data: PresignResponse): string {
 interface AttachmentCompleteResponse {
   upload_confirmed?: unknown;
   status?: unknown;
+  error?: unknown;
+  message?: unknown;
 }
 
 interface AttachmentStatusResponse {
@@ -876,9 +1222,26 @@ interface AttachmentStatusResponse {
   message?: unknown;
 }
 
+/** Infer MIME type from a file name extension, defaulting to application/octet-stream. */
+export function mimeTypeForFileName(fileName: string): string {
+  const ext = extname(fileName.trim()).toLowerCase();
+  return MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
+}
+
 function isAttachmentFailed(status: string): boolean {
   const normalized = status.toLowerCase();
-  return normalized === "failed" || normalized === "error";
+  return normalized === "failed" || normalized === "error" || normalized === "rejected";
+}
+
+function attachmentFailureError(
+  status: string,
+  detail: string | null,
+  fileName: string,
+  mime: string,
+): ToolError {
+  return new ToolError(
+    `attachment processing failed (${status}) for ${fileName} (${mime})${detail ? `: ${detail}` : ""}`,
+  );
 }
 
 function isAttachmentPending(status: string): boolean {
@@ -892,6 +1255,7 @@ async function uploadPresignedBytes(
   fileName: string,
   fields: Record<string, string> | undefined,
 ): Promise<void> {
+  const mime = mimeTypeForFileName(fileName);
   const entries = fields && typeof fields === "object" ? Object.entries(fields) : [];
   if (entries.length > 0) {
     const form = new FormData();
@@ -899,7 +1263,7 @@ async function uploadPresignedBytes(
       form.append(key, String(value));
     }
     // S3 POST policies require the file field after policy form fields.
-    form.append("file", new Blob([new Uint8Array(bytes)]), fileName);
+    form.append("file", new Blob([new Uint8Array(bytes)], { type: mime }), fileName);
     const res = await fetch(uploadUrl, {
       method: "POST",
       body: form,
@@ -914,7 +1278,7 @@ async function uploadPresignedBytes(
   const res = await fetch(uploadUrl, {
     method: "PUT",
     body: new Uint8Array(bytes),
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: { "Content-Type": mime },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   }).catch((err: Error) => {
     throw new ToolError(`upload PUT failed: ${err.message}`);
@@ -952,6 +1316,7 @@ export async function uploadFile(
   ) as PresignResponse;
   const uploadUrl = pickUploadUrl(data);
   const storageId = pickStorageId(data);
+  const mime = mimeTypeForFileName(fileName);
   await uploadPresignedBytes(uploadUrl, readFileSync(real), fileName, data.upload_fields);
   const complete = await api<AttachmentCompleteResponse | null>(
     "POST",
@@ -965,7 +1330,8 @@ export async function uploadFile(
 
   let status = optionalString(complete?.status) ?? "ready";
   if (isAttachmentFailed(status)) {
-    throw new ToolError(`attachment processing failed (${status})`);
+    const detail = optionalString(complete?.error) ?? optionalString(complete?.message);
+    throw attachmentFailureError(status, detail, fileName, mime);
   }
 
   if (isAttachmentPending(status)) {
@@ -982,9 +1348,7 @@ export async function uploadFile(
       if (nextStatus) status = nextStatus;
       if (isAttachmentFailed(status)) {
         const detail = optionalString(check?.error) ?? optionalString(check?.message);
-        throw new ToolError(
-          `attachment processing failed (${status})${detail ? `: ${detail}` : ""}`,
-        );
+        throw attachmentFailureError(status, detail, fileName, mime);
       }
     }
     if (isAttachmentPending(status)) {

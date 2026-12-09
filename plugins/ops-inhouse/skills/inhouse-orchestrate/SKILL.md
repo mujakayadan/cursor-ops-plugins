@@ -48,7 +48,7 @@ Follow `inhouse-setup` (`ops inhouse login` in the terminal, or `ops inhouse sta
 
 ### 3. Upload evidence
 
-1. Upload supporting local files with `inhouse_upload` (`path` absolute, `<= 25 MB`, not under ops home when `allowedRoots` is set; optional `name`). Multiple files can be uploaded in parallel or in sequence.
+1. Upload supporting local files with `inhouse_upload` (`path` absolute, `<= 25 MB`, not under ops home when `allowedRoots` is set; optional `name`). `inhouse_upload` infers MIME types from the filename extension (including native `.md`/`.markdown` as `text/markdown`, `.json` as `application/json`, `.txt`, `.csv`, `.pdf`, `.doc`/`.docx`, and `.png`/`.jpg`/`.jpeg`). Multiple files can be uploaded in parallel or in sequence.
 2. Confirm the file names/paths with the user before calling `inhouse_upload`.
 3. `inhouse_upload` waits for attachment processing and returns `{ storageId, name, bytes, status }`. Collect all returned `storageId` values (up to 20 per message).
 
@@ -62,8 +62,9 @@ Follow `inhouse-setup` (`ops inhouse login` in the terminal, or `ops inhouse sta
 1. Call `inhouse_thread_wait` with `threadId` (optional `timeoutSeconds`, `5..50`, default `35`). It polls `inhouse_thread_status` until processing completes and returns `{ completed: true, messages, ... }`, or `{ completed: false, hint, ... }` while generation is still running.
 2. When `completed` is `false`, re-call `inhouse_thread_wait` until `completed` is `true` (use `inhouse_thread_status` for an immediate status check).
 3. Inspect responses and generated documents with `inhouse_thread_messages`, `inhouse_document_library`, and `inhouse_document_get` (`threadId`, `docId`, optional `version`, optional `offset` >= 0 and `limit` 1..50000). Both `inhouse_thread_messages` and `inhouse_document_get` auto-slice payloads exceeding 45,000 characters into `{ offset, limit, totalChars, returnedChars, hasMore, nextOffset, text }`; page through with `offset = nextOffset` while `hasMore` is `true`.
-4. To write a full Inhouse document directly to disk without streaming large text over MCP, use `inhouse_document_save` (`threadId`, `docId`, optional `version`, required absolute `outPath`). Confirm `docId` and `outPath` with the user before calling `inhouse_document_save`.
-5. If Inhouse asks clarifying questions (or offers placeholders unless the user opted in), gather the missing facts from staged evidence and mail, upload any new files with `inhouse_upload`, post answers with `inhouse_thread_reply`, and wait again with `inhouse_thread_wait`.
+4. Run `inhouse_document_scan` (`threadId`, `docId`, optional `version`) to scan the full un-sliced document in memory without MCP truncation for placeholders (`[TBD]`, `[INSERT ...]`, `[...]`, `{{...}}`), `TODO`/`FIXME`/`XXX` markers, and `Drafting Notes` / `Open Questions` / `Clarifying Questions` sections before treating a draft as final.
+5. To write a full Inhouse document directly to disk without streaming large text over MCP, use `inhouse_document_save` (`threadId`, `docId`, optional `version`, required absolute `outPath`). Confirm `docId` and `outPath` with the user before calling `inhouse_document_save`.
+6. If Inhouse asks clarifying questions, leaves unresolved items from `inhouse_document_scan`, or offers placeholders unless the user opted in, gather the missing facts from staged evidence and mail, upload any new supporting files (including native `.md` and `.json` files via `inhouse_upload`), post answers with `inhouse_thread_reply`, and wait again with `inhouse_thread_wait`.
 
 ### 6. Outlook draft (only after Documents exist)
 
