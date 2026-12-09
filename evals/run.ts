@@ -95,9 +95,7 @@ function baseEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     OPS_CONFIG: FIXTURE_CONFIG,
     OPS_AUDIT_DIR: auditDir,
     OPS_REVIEW_DIR: join(auditDir, "review"),
-    OPS_SESSION_MONITOR_DIR: join(auditDir, "session-monitor"),
     OPS_REVIEW: "",
-    OPS_SESSION_LIMIT: "",
     OPS_ALLOW_PRIVILEGED: "",
     ...extra,
   };

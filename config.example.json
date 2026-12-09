@@ -12,9 +12,6 @@
   "memory": {
     "harvest": { "enabled": true, "maxRounds": 1 }
   },
-  "session": {
-    "tokenMonitor": { "enabled": true, "warningTokens": 200000, "handoffTokens": 320000 }
-  },
   "suite": { "disabledPlugins": [] },
 
   "thirdPartyMcp": {
