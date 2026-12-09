@@ -246,11 +246,38 @@ function lookupEnv(name: string, env: NodeJS.ProcessEnv = process.env): string |
   return undefined;
 }
 
-function expandKnownPathVars(raw: string): string | undefined {
+function lookupVar(
+  name: string,
+  localVars?: ReadonlyMap<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (localVars) {
+    const directLocal = localVars.get(name);
+    if (directLocal?.trim()) return directLocal;
+    const upper = name.toUpperCase();
+    for (const [key, value] of localVars) {
+      if (key.toUpperCase() === upper && value.trim()) return value;
+    }
+  }
+  return lookupEnv(name, env);
+}
+
+function expandKnownPathVars(
+  raw: string,
+  localVars?: ReadonlyMap<string, string>,
+): string | undefined {
   if (/`|\$\(/.test(raw)) return undefined;
   let missing = false;
-  const sub = (_match: string, name: string): string => {
+  const subEnv = (_match: string, name: string): string => {
     const value = lookupEnv(name);
+    if (!value) {
+      missing = true;
+      return "";
+    }
+    return value;
+  };
+  const subAny = (_match: string, name: string): string => {
+    const value = lookupVar(name, localVars);
     if (!value) {
       missing = true;
       return "";
@@ -259,12 +286,41 @@ function expandKnownPathVars(raw: string): string | undefined {
   };
   const expanded = raw
     .replace(/^~(?=$|[\\/])/, () => homedir())
-    .replace(/\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}/gi, sub)
-    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)/gi, sub)
-    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, sub)
-    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, sub);
+    .replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/gi, subEnv)
+    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)/gi, subEnv)
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, subAny)
+    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, subAny)
+    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, subEnv);
   if (missing || /[$%]/.test(expanded)) return undefined;
   return expanded;
+}
+
+function trackLocalVarAssignment(segment: string, localVars: Map<string, string>): boolean {
+  const psMatch = segment.match(/^\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
+  const shMatch = psMatch ? null : segment.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.+)$/);
+  const match = psMatch ?? shMatch;
+  if (!match?.[1] || match[2] === undefined) return false;
+  const name = match[1];
+  const rawVal = match[2].trim();
+  const isSingleQuoted =
+    rawVal.startsWith("'") && rawVal.endsWith("'") && !rawVal.slice(1, -1).includes("'");
+  const isDoubleQuoted =
+    rawVal.startsWith('"') && rawVal.endsWith('"') && !rawVal.slice(1, -1).includes('"');
+  const isBareToken = /^\S+$/.test(rawVal);
+
+  let resolved: string | undefined;
+  if (isSingleQuoted) {
+    resolved = rawVal.slice(1, -1).trim() || undefined;
+  } else if (isDoubleQuoted || isBareToken) {
+    const inner = isDoubleQuoted ? rawVal.slice(1, -1) : rawVal;
+    resolved = expandKnownPathVars(inner, localVars)?.trim() || undefined;
+  }
+
+  for (const existing of [...localVars.keys()]) {
+    if (existing.toUpperCase() === name.toUpperCase()) localVars.delete(existing);
+  }
+  if (resolved) localVars.set(name, resolved);
+  return true;
 }
 
 interface ResolvedDir {
@@ -272,7 +328,11 @@ interface ResolvedDir {
   absolute: boolean;
 }
 
-function resolveTargetDir(base: string | undefined, target: string): ResolvedDir | undefined {
+function resolveTargetDir(
+  base: string | undefined,
+  target: string,
+  localVars?: ReadonlyMap<string, string>,
+): ResolvedDir | undefined {
   const trimmed = target.trim();
   const singleQuoted = trimmed.startsWith("'") && trimmed.endsWith("'");
   const clean = unquoteArg(trimmed);
@@ -281,7 +341,7 @@ function resolveTargetDir(base: string | undefined, target: string): ResolvedDir
     ? DYNAMIC_REF_RE.test(clean)
       ? undefined
       : clean
-    : expandKnownPathVars(clean);
+    : expandKnownPathVars(clean, localVars);
   if (!expanded) return undefined;
   if (isAbsolute(expanded)) return { path: expanded, absolute: true };
   return base ? { path: resolve(base, expanded), absolute: false } : undefined;
@@ -291,6 +351,7 @@ function resolveGitRepoForSegment(
   segment: string,
   activeCwd: string | undefined,
   fallbackCwd: string | undefined,
+  localVars?: ReadonlyMap<string, string>,
 ): { cwd: string | undefined; overridden: boolean } {
   const tokens = tokenizeArgs(segment);
   const gitIdx = tokens.findIndex((t) => /^git(?:\.exe)?$/i.test(t));
@@ -304,7 +365,7 @@ function resolveGitRepoForSegment(
     if (tok === "-C") {
       const next = tokens[i + 1];
       if (!next) return { cwd: fallbackCwd, overridden: false };
-      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, next);
+      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, next, localVars);
       if (!resolved) return { cwd: fallbackCwd, overridden: false };
       effectiveCwd = resolved.path;
       if (resolved.absolute) overridden = true;
@@ -312,7 +373,7 @@ function resolveGitRepoForSegment(
       continue;
     }
     if (tok.startsWith("-C") && tok.length > 2) {
-      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, tok.slice(2));
+      const resolved = resolveTargetDir(effectiveCwd ?? fallbackCwd, tok.slice(2), localVars);
       if (!resolved) return { cwd: fallbackCwd, overridden: false };
       effectiveCwd = resolved.path;
       if (resolved.absolute) overridden = true;
@@ -338,6 +399,7 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
 
   const normalized = normalizeCommand(p.command);
   const dirStack: DirFrame[] = [{ dir: baseCwd, uncertain: false }];
+  const localVars = new Map<string, string>();
   const currentFrame = (): DirFrame =>
     dirStack[dirStack.length - 1] ?? { dir: baseCwd, uncertain: false };
 
@@ -347,6 +409,10 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
       .replace(/\}$/, "")
       .trim();
     if (!segment) continue;
+
+    if (trackLocalVarAssignment(segment, localVars)) {
+      continue;
+    }
 
     if (/^(?:popd|Pop-Location)(?:\s|$)/i.test(segment)) {
       if (dirStack.length > 1) dirStack.pop();
@@ -358,7 +424,7 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
     );
     if (pushMatch?.[1]) {
       const cur = currentFrame();
-      const resolved = resolveTargetDir(cur.dir, pushMatch[1]);
+      const resolved = resolveTargetDir(cur.dir, pushMatch[1], localVars);
       dirStack.push(
         resolved
           ? { dir: resolved.path, uncertain: resolved.absolute ? false : cur.uncertain }
@@ -372,7 +438,7 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
     );
     if (cdMatch?.[1]) {
       const cur = currentFrame();
-      const resolved = resolveTargetDir(cur.dir, cdMatch[1]);
+      const resolved = resolveTargetDir(cur.dir, cdMatch[1], localVars);
       dirStack[dirStack.length - 1] = resolved
         ? { dir: resolved.path, uncertain: resolved.absolute ? false : cur.uncertain }
         : { dir: baseCwd, uncertain: true };
@@ -381,7 +447,7 @@ function gitTargetsEnvBranch(p: CanonicalHookInput, ruleRe: RegExp): boolean {
 
     if (!ruleRe.test(segment)) continue;
     const cur = currentFrame();
-    const target = resolveGitRepoForSegment(segment, cur.dir, baseCwd);
+    const target = resolveGitRepoForSegment(segment, cur.dir, baseCwd, localVars);
     if (
       cur.uncertain &&
       !target.overridden &&
