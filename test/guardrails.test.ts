@@ -219,6 +219,32 @@ describe("gitops branch guardrails", () => {
         decideIn(envRepo, `cd "$UNKNOWN_OPS_WT"; git -C "${featRepo}" commit -m "feat: ok"`),
         "allow",
       );
+
+      // Prior literal PowerShell and POSIX variable assignments in the same command resolve cleanly.
+      assert.equal(
+        decideIn(
+          envRepo,
+          `$wt = "${featRepo}"; git -C $wt add . && git -C $wt commit -m "feat: ok" && git -C $wt push -u origin t/feat/wt`,
+        ),
+        "allow",
+      );
+      assert.equal(
+        decideIn(
+          envRepo,
+          `wt='${featRepo}'; git -C "$wt" commit -m "feat: ok" && git -C "$wt" push`,
+        ),
+        "allow",
+      );
+      // Dynamic reassignment clears any prior tracked literal and fails closed to baseCwd.
+      assert.equal(
+        decideIn(envRepo, `$wt = "${featRepo}"; $wt = $(pwd); git -C $wt commit -m "fix: bad"`),
+        "deny",
+      );
+      // Literal assignment pointing at an env-branch repo is still denied.
+      assert.equal(
+        decideIn(featRepo, `$target = "${envRepo}"; git -C $target commit -m "fix: bad"`),
+        "deny",
+      );
     } finally {
       if (prevTmp === undefined) delete process.env.OPS_TEST_TMP;
       else process.env.OPS_TEST_TMP = prevTmp;
