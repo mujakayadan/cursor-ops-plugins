@@ -1,0 +1,163 @@
+[
+  {
+    "name": "status read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_status",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "deposition list read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_deposition_list",
+      "toolInput": "{\"status\":\"draft\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "deposition get read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_deposition_get",
+      "toolInput": "{\"depositionId\":\"123456\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "write tool on read server denied",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_deposition_create",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
+  },
+  {
+    "name": "deposition create asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_deposition_create",
+      "toolInput": "{\"metadata\":{\"title\":\"Artifact\"}}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "deposition update asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_deposition_update",
+      "toolInput": "{\"depositionId\":\"123456\",\"metadata\":{\"title\":\"Updated\"}}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "file upload asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_file_upload",
+      "toolInput": "{\"bucketUrl\":\"https://zenodo.org/api/files/abc-123\",\"filePath\":\"${TMP}/paper.pdf\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "deposition publish asks with permanent DOI warning",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_deposition_publish",
+      "toolInput": "{\"depositionId\":\"123456\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    },
+    "match": {
+      "userMessage": "PERMANENT.*immutable.*DOI"
+    }
+  },
+  {
+    "name": "deposition newversion asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_deposition_newversion",
+      "toolInput": "{\"depositionId\":\"123456\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "curl against Zenodo API asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "curl -s https://zenodo.org/api/deposit/depositions"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "Invoke-RestMethod against Zenodo sandbox API asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "Invoke-RestMethod -Uri https://sandbox.zenodo.org/api/deposit/depositions"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "irm against Zenodo API asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "irm https://zenodo.org/api/files/abc-123/paper.pdf"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "node fetch against Zenodo API asks",
+    "event": "beforeShell",
+    "input": {
+      "command": "node -e \"fetch('https://zenodo.org/api/deposit/depositions')\""
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "curl against non-Zenodo API allowed",
+    "event": "beforeShell",
+    "input": {
+      "command": "curl -s https://api.github.com/zen"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  }
+]

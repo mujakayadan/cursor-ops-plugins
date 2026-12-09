@@ -1,0 +1,105 @@
+[
+  {
+    "name": "deposition list rejects unknown arguments",
+    "server": "read",
+    "tool": "zenodo_deposition_list",
+    "arguments": { "extra": true },
+    "expectError": "is not allowed"
+  },
+  {
+    "name": "deposition list rejects invalid status",
+    "server": "read",
+    "tool": "zenodo_deposition_list",
+    "arguments": { "status": "deleted" },
+    "expectError": "must be one of"
+  },
+  {
+    "name": "deposition list rejects size above 100",
+    "server": "read",
+    "tool": "zenodo_deposition_list",
+    "arguments": { "size": 101 },
+    "expectError": "must be <= 100"
+  },
+  {
+    "name": "deposition get rejects malformed depositionId",
+    "server": "read",
+    "tool": "zenodo_deposition_get",
+    "arguments": { "depositionId": "../123" },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "deposition create rejects unknown arguments",
+    "server": "write",
+    "tool": "zenodo_deposition_create",
+    "arguments": { "extra": true },
+    "expectError": "is not allowed"
+  },
+  {
+    "name": "deposition update rejects missing metadata",
+    "server": "write",
+    "tool": "zenodo_deposition_update",
+    "arguments": { "depositionId": "123456" },
+    "expectError": "metadata is required"
+  },
+  {
+    "name": "deposition update rejects malformed depositionId",
+    "server": "write",
+    "tool": "zenodo_deposition_update",
+    "arguments": { "depositionId": "abc", "metadata": {} },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "file upload rejects relative filePath",
+    "server": "write",
+    "tool": "zenodo_file_upload",
+    "arguments": {
+      "bucketUrl": "https://zenodo.org/api/files/abc-123",
+      "filePath": "relative/paper.pdf"
+    },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "file upload rejects parent traversal in filePath",
+    "server": "write",
+    "tool": "zenodo_file_upload",
+    "arguments": {
+      "bucketUrl": "https://zenodo.org/api/files/abc-123",
+      "filePath": "/tmp/../etc/passwd"
+    },
+    "expectError": "must not contain '..'"
+  },
+  {
+    "name": "file upload rejects non-Zenodo bucketUrl",
+    "server": "write",
+    "tool": "zenodo_file_upload",
+    "arguments": {
+      "bucketUrl": "https://evil.example/api/files/abc-123",
+      "filePath": "${TMP}/paper.pdf"
+    },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "file upload rejects http bucketUrl",
+    "server": "write",
+    "tool": "zenodo_file_upload",
+    "arguments": {
+      "bucketUrl": "http://zenodo.org/api/files/abc-123",
+      "filePath": "${TMP}/paper.pdf"
+    },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "deposition publish rejects malformed depositionId",
+    "server": "write",
+    "tool": "zenodo_deposition_publish",
+    "arguments": { "depositionId": "not-numeric" },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "deposition newversion rejects malformed depositionId",
+    "server": "write",
+    "tool": "zenodo_deposition_newversion",
+    "arguments": { "depositionId": "not-numeric" },
+    "expectError": "Invalid arguments"
+  }
+]

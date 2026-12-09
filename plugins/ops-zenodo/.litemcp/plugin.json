@@ -1,0 +1,17 @@
+{
+  "name": "ops-zenodo",
+  "displayName": "Ops: Zenodo",
+  "version": "1.13.0",
+  "description": "Rate-limited Zenodo deposit and archival operations (production and sandbox) with WAF fail-fast handling and shell guardrails.",
+  "author": {
+    "name": "Muja Kayadan"
+  },
+  "license": "MIT",
+  "keywords": [
+    "zenodo",
+    "doi",
+    "archival",
+    "research"
+  ],
+  "category": "developer-tools"
+}
