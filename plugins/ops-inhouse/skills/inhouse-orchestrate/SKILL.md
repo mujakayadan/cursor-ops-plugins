@@ -61,8 +61,9 @@ Follow `inhouse-setup` (`ops inhouse login` in the terminal, or `ops inhouse sta
 
 1. Call `inhouse_thread_wait` with `threadId` (optional `timeoutSeconds`, `5..50`, default `35`). It polls `inhouse_thread_status` until processing completes and returns `{ completed: true, messages, ... }`, or `{ completed: false, hint, ... }` while generation is still running.
 2. When `completed` is `false`, re-call `inhouse_thread_wait` until `completed` is `true` (use `inhouse_thread_status` for an immediate status check).
-3. Inspect responses and generated documents with `inhouse_thread_messages`, `inhouse_document_library`, and `inhouse_document_get` (`threadId`, `docId`, optional `version`).
-4. If Inhouse asks clarifying questions (or offers placeholders unless the user opted in), gather the missing facts from staged evidence and mail, upload any new files with `inhouse_upload`, post answers with `inhouse_thread_reply`, and wait again with `inhouse_thread_wait`.
+3. Inspect responses and generated documents with `inhouse_thread_messages`, `inhouse_document_library`, and `inhouse_document_get` (`threadId`, `docId`, optional `version`, optional `offset` >= 0 and `limit` 1..50000). Both `inhouse_thread_messages` and `inhouse_document_get` auto-slice payloads exceeding 45,000 characters into `{ offset, limit, totalChars, returnedChars, hasMore, nextOffset, text }`; page through with `offset = nextOffset` while `hasMore` is `true`.
+4. To write a full Inhouse document directly to disk without streaming large text over MCP, use `inhouse_document_save` (`threadId`, `docId`, optional `version`, required absolute `outPath`). Confirm `docId` and `outPath` with the user before calling `inhouse_document_save`.
+5. If Inhouse asks clarifying questions (or offers placeholders unless the user opted in), gather the missing facts from staged evidence and mail, upload any new files with `inhouse_upload`, post answers with `inhouse_thread_reply`, and wait again with `inhouse_thread_wait`.
 
 ### 6. Outlook draft (only after Documents exist)
 

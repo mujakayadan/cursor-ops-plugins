@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 import { audit } from "./audit.ts";
 import { runCommand, tryParseJson } from "./cli.ts";
 import { loadConfig, privilegedEnabled, providerConfig, tierCredentials } from "./config.ts";
-import { redact, redactDeep, truncate } from "./redact.ts";
+import { redact, redactDeep } from "./redact.ts";
 import { validate } from "./schema.ts";
 import type { JsonSchema } from "./schema-helpers.ts";
 import { ToolError } from "./schema-helpers.ts";
@@ -113,10 +113,12 @@ export function makeContext(
   return { tier: tool.tier, cfg, provider: pcfg, cli: run as Cli };
 }
 
-function render(result: unknown, maxChars: number): string {
+export function render(result: unknown, maxChars: number): string {
   const text =
     typeof result === "string" ? result : (JSON.stringify(redactDeep(result), null, 2) ?? "");
-  return truncate(redact(text), maxChars);
+  const redacted = redact(text);
+  if (redacted.length <= maxChars) return redacted;
+  return `${redacted.slice(0, maxChars)}\n…[truncated ${redacted.length - maxChars} chars at ${maxChars} limit — pass pagination/offset parameters if supported, or call control_report (feature_request) before asking the user for a manual workaround]`;
 }
 
 export async function callTool(
