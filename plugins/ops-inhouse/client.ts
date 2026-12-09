@@ -1,7 +1,7 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { opsHome } from "./lib/core/config.ts";
-import { isWithinRoot } from "./lib/core/paths.ts";
+import { checkPath, isWithinRoot } from "./lib/core/paths.ts";
 import { ToolError } from "./lib/core/schema-helpers.ts";
 
 const DEFAULT_API = "https://api.inhouse.ai";
@@ -17,6 +17,18 @@ const WAIT_POLL_INTERVAL_MS = 2_500;
 const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 const REPLY_MAX_CHARS = 16_000;
 const STORAGE_ID_MAX = 20;
+const DEFAULT_PAGE_LIMIT = 45_000;
+const MAX_PAGE_LIMIT = 50_000;
+const MAX_FALLBACK_METADATA_CHARS = 1_000;
+const TEXT_FIELDS = ["text", "content", "markdown", "body"] as const;
+const PAGINATION_KEYS = new Set([
+  "offset",
+  "limit",
+  "totalChars",
+  "returnedChars",
+  "hasMore",
+  "nextOffset",
+]);
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 const SAFE_VERSION_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const JWT_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
@@ -510,7 +522,119 @@ export function documentLibrary(env?: NodeJS.ProcessEnv) {
   return api<unknown>("GET", "/api/user/document-library", undefined, env);
 }
 
-export async function listMessages(threadId: string, source = "ops", env?: NodeJS.ProcessEnv) {
+export interface PaginationOptions {
+  offset?: number | undefined;
+  limit?: number | undefined;
+}
+
+export interface PaginatedSlice {
+  offset: number;
+  limit: number;
+  totalChars: number;
+  returnedChars: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+  text: string;
+  [key: string]: unknown;
+}
+
+export interface SaveDocumentResult {
+  saved: true;
+  path: string;
+  bytes: number;
+  chars: number;
+  version?: number | string;
+}
+
+function validatePagination(options?: PaginationOptions): void {
+  if (!options) return;
+  if (options.offset !== undefined && (!Number.isInteger(options.offset) || options.offset < 0)) {
+    throw new ToolError("offset must be a non-negative integer");
+  }
+  if (
+    options.limit !== undefined &&
+    (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > MAX_PAGE_LIMIT)
+  ) {
+    throw new ToolError(`limit must be an integer between 1 and ${MAX_PAGE_LIMIT}`);
+  }
+}
+
+function extractTextPayload(data: unknown): {
+  text: string;
+  metadata: Record<string, unknown>;
+} {
+  if (typeof data === "string") {
+    return { text: data, metadata: {} };
+  }
+  if (isRecord(data) && !Array.isArray(data)) {
+    for (const key of TEXT_FIELDS) {
+      const value = data[key];
+      if (typeof value === "string") {
+        const metadata: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(data)) {
+          if ((TEXT_FIELDS as readonly string[]).includes(k) || PAGINATION_KEYS.has(k)) continue;
+          if (v !== undefined) metadata[k] = v;
+        }
+        return { text: value, metadata };
+      }
+    }
+    const metadata: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (PAGINATION_KEYS.has(k)) continue;
+      if (
+        typeof v === "number" ||
+        typeof v === "boolean" ||
+        (typeof v === "string" && v.length <= MAX_FALLBACK_METADATA_CHARS)
+      ) {
+        metadata[k] = v;
+      }
+    }
+    return {
+      text: JSON.stringify(data, null, 2) ?? "",
+      metadata,
+    };
+  }
+  return {
+    text: JSON.stringify(data, null, 2) ?? String(data ?? ""),
+    metadata: {},
+  };
+}
+
+/**
+ * Return `data` unchanged when unpaginated and within the 45k-char ceiling; otherwise
+ * return a character-range slice `{ offset, limit, totalChars, returnedChars, hasMore, nextOffset, text }`
+ * while preserving non-text top-level metadata when present.
+ */
+export function paginatePayload(data: unknown, options?: PaginationOptions): unknown {
+  validatePagination(options);
+  const { text: fullText, metadata } = extractTextPayload(data);
+  if (
+    options?.offset === undefined &&
+    options?.limit === undefined &&
+    fullText.length <= DEFAULT_PAGE_LIMIT
+  ) {
+    return data;
+  }
+  const offset = options?.offset ?? 0;
+  const limit = options?.limit ?? DEFAULT_PAGE_LIMIT;
+  const totalChars = fullText.length;
+  const text = fullText.slice(offset, offset + limit);
+  const returnedChars = text.length;
+  const hasMore = offset + returnedChars < totalChars;
+  const nextOffset = hasMore ? offset + returnedChars : null;
+  return {
+    ...metadata,
+    offset,
+    limit,
+    totalChars,
+    returnedChars,
+    hasMore,
+    nextOffset,
+    text,
+  } satisfies PaginatedSlice;
+}
+
+function fetchMessages(threadId: string, source = "ops", env?: NodeJS.ProcessEnv) {
   const id = requireSafeId(threadId, "threadId");
   const q = encodeURIComponent(source);
   return api<unknown>(
@@ -519,6 +643,17 @@ export async function listMessages(threadId: string, source = "ops", env?: NodeJ
     undefined,
     env,
   );
+}
+
+export async function listMessages(
+  threadId: string,
+  source = "ops",
+  env?: NodeJS.ProcessEnv,
+  pagination?: PaginationOptions,
+) {
+  validatePagination(pagination);
+  const data = await fetchMessages(threadId, source, env);
+  return paginatePayload(data, pagination);
 }
 
 export interface InhouseThreadStatus {
@@ -625,8 +760,7 @@ export async function waitForThread(
   };
 }
 
-/** Read document text from GET /api/thread/{id}/document/get-text/{docId}. */
-export async function getDocumentText(
+function fetchDocumentText(
   threadId: string,
   docId: string,
   version?: number | string,
@@ -655,6 +789,49 @@ export async function getDocumentText(
     undefined,
     env,
   );
+}
+
+/** Read document text from GET /api/thread/{id}/document/get-text/{docId}, slicing when requested or > 45k chars. */
+export async function getDocumentText(
+  threadId: string,
+  docId: string,
+  version?: number | string,
+  env?: NodeJS.ProcessEnv,
+  pagination?: PaginationOptions,
+) {
+  validatePagination(pagination);
+  const data = await fetchDocumentText(threadId, docId, version, env);
+  return paginatePayload(data, pagination);
+}
+
+/** Fetch an Inhouse document and write its extracted UTF-8 text to disk without returning full text over MCP. */
+export async function saveDocumentText(
+  threadId: string,
+  docId: string,
+  outPath: string,
+  version?: number | string,
+  env?: NodeJS.ProcessEnv,
+): Promise<SaveDocumentResult> {
+  const target = checkPath(outPath, undefined, "inhouse");
+  if (isWithinRoot(target, opsHome()) || isWithinRoot(target, resolveOpsHome(env))) {
+    throw new ToolError("path must not be under the ops home directory");
+  }
+  const data = await fetchDocumentText(threadId, docId, version, env);
+  const { text } = extractTextPayload(data);
+  const parent = dirname(target);
+  mkdirSync(parent, { recursive: true });
+  const realParent = realpathSync(parent);
+  if (isWithinRoot(realParent, opsHome()) || isWithinRoot(realParent, resolveOpsHome(env))) {
+    throw new ToolError("path must not be under the ops home directory");
+  }
+  writeFileSync(target, text, "utf8");
+  return {
+    saved: true,
+    path: target,
+    bytes: Buffer.byteLength(text, "utf8"),
+    chars: text.length,
+    ...(version !== undefined ? { version } : {}),
+  };
 }
 
 interface PresignResponse {
@@ -1184,7 +1361,7 @@ async function messageAppearsInThread(
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   try {
-    const raw = await listMessages(threadId, "ops", env);
+    const raw = await fetchMessages(threadId, "ops", env);
     return JSON.stringify(raw).includes(needle);
   } catch {
     return false;

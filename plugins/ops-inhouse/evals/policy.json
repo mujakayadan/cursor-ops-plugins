@@ -82,5 +82,17 @@
     "expect": {
       "decision": "ask"
     }
+  },
+  {
+    "name": "document save write tool asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-write",
+      "mcpTool": "inhouse_document_save",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\",\"docId\":\"doc-123\",\"outPath\":\"/tmp/letter.txt\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
   }
 ]
