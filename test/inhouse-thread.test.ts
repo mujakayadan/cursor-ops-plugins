@@ -12,9 +12,11 @@ import {
   getDocumentText,
   getThreadStatus,
   listMessages,
+  mimeTypeForFileName,
   type PaginatedSlice,
   replyToThread,
   saveDocumentText,
+  scanDocumentText,
   uploadFile,
   waitForThread,
 } from "../plugins/ops-inhouse/client.ts";
@@ -978,6 +980,7 @@ describe("ops-inhouse provider thread lifecycle registration", () => {
     assert.equal(byName.get("inhouse_thread_status")?.tier, "read");
     assert.equal(byName.get("inhouse_thread_wait")?.tier, "read");
     assert.equal(byName.get("inhouse_document_get")?.tier, "read");
+    assert.equal(byName.get("inhouse_document_scan")?.tier, "read");
     assert.equal(byName.get("inhouse_document_save")?.tier, "write");
 
     const create = byName.get("inhouse_thread_create");
@@ -1001,10 +1004,248 @@ describe("ops-inhouse provider thread lifecycle registration", () => {
     const writeInst = inhouse.instructions?.write ?? "";
     assert.ok(readInst.includes("inhouse_thread_wait"));
     assert.ok(readInst.includes("inhouse_document_get"));
+    assert.ok(readInst.includes("inhouse_document_scan"));
     assert.ok(readInst.includes("offset"));
     assert.ok(writeInst.includes("inhouse_thread_create"));
     assert.ok(writeInst.includes("inhouse_thread_wait"));
     assert.ok(writeInst.includes("inhouse_document_save"));
     assert.equal(/Creating a brand-new chat may still need/i.test(writeInst), false);
+  });
+});
+
+describe("mimeTypeForFileName and uploadFile MIME inference", () => {
+  it("maps document and evidence extensions and falls back to application/octet-stream", () => {
+    assert.equal(mimeTypeForFileName("notes.md"), "text/markdown");
+    assert.equal(mimeTypeForFileName("SPEC.MARKDOWN"), "text/markdown");
+    assert.equal(mimeTypeForFileName("facts.json"), "application/json");
+    assert.equal(mimeTypeForFileName("summary.txt"), "text/plain");
+    assert.equal(mimeTypeForFileName("ledger.csv"), "text/csv");
+    assert.equal(mimeTypeForFileName("demand.pdf"), "application/pdf");
+    assert.equal(
+      mimeTypeForFileName("motion.docx"),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    assert.equal(mimeTypeForFileName("legacy.doc"), "application/msword");
+    assert.equal(mimeTypeForFileName("exhibit.png"), "image/png");
+    assert.equal(mimeTypeForFileName("photo.jpg"), "image/jpeg");
+    assert.equal(mimeTypeForFileName("scan.JPEG"), "image/jpeg");
+    assert.equal(mimeTypeForFileName("archive.bin"), "application/octet-stream");
+    assert.equal(mimeTypeForFileName("README"), "application/octet-stream");
+  });
+
+  it("sends inferred Content-Type on PUT and Blob type on S3 POST, and includes MIME on rejected uploads", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const mdFile = join(dir, "facts.md");
+      const jsonFile = join(dir, "evidence.json");
+      const binFile = join(dir, "payload.xyz");
+      writeFileSync(mdFile, "# Facts\n");
+      writeFileSync(jsonFile, '{"ok":true}');
+      writeFileSync(binFile, "raw");
+
+      const origFetch = globalThis.fetch;
+      let mode: "post" | "put" | "rejected" = "post";
+      let seenPutContentType: string | undefined;
+      let seenPostBlobType: string | undefined;
+
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/get-presigned-upload-url")) {
+          return new Response(
+            JSON.stringify({
+              url: "https://s3.example.test/upload",
+              storage_id: "stor-mime",
+              ...(mode === "post" ? { upload_fields: { key: "uploads/k", policy: "p" } } : {}),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://s3.example.test/upload") {
+          if (init?.method === "POST" && init.body instanceof FormData) {
+            const fileField = init.body.get("file");
+            if (fileField instanceof Blob) {
+              seenPostBlobType = fileField.type;
+            }
+          } else if (init?.method === "PUT") {
+            const headers = init.headers as Record<string, string> | undefined;
+            seenPutContentType = headers?.["Content-Type"];
+          }
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith("/api/attachments/stor-mime/complete")) {
+          if (mode === "rejected") {
+            return new Response(
+              JSON.stringify({ status: "rejected", error: "unsupported file type" }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ upload_confirmed: true, status: "ready" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch;
+
+      try {
+        await uploadFile(mdFile, undefined, env);
+        assert.equal(seenPostBlobType, "text/markdown");
+
+        mode = "put";
+        await uploadFile(jsonFile, undefined, env);
+        assert.equal(seenPutContentType, "application/json");
+
+        mode = "rejected";
+        await assert.rejects(
+          () => uploadFile(binFile, undefined, env),
+          (err: unknown) =>
+            err instanceof ToolError &&
+            err.message.includes("rejected") &&
+            err.message.includes("payload.xyz") &&
+            err.message.includes("application/octet-stream") &&
+            err.message.includes("unsupported file type"),
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+});
+
+describe("scanDocumentText", () => {
+  it("extracts placeholders, TODO markers, and drafting sections from >50k char documents without truncation", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      const filler = `${"Settled background paragraph without placeholders.\n".repeat(1200)}`;
+      const docText = [
+        "# Demand Letter",
+        "Dear {{RECIPIENT_NAME}},",
+        "Please remit [TBD] by [INSERT DATE] to [Client Name].",
+        "Second reference to [TBD] and [See Exhibit A](https://example.com) and [^1].",
+        "- [ ] Verified invoice attached",
+        "- [x] Signed declaration",
+        filler,
+        "TODO: confirm wire instructions with accounting.",
+        "FIXME: verify statutory interest rate; XXX: check notice period.",
+        "",
+        "## Drafting Notes",
+        "- Confirm exact invoice balance before sending.",
+        "- Attach Exhibit B PDF.",
+        "",
+        "### Open Questions",
+        "1. Did respondent acknowledge receipt on May 3?",
+        "",
+        "Clarifying Questions:",
+        "- Was written cure notice delivered by certified mail?",
+        "",
+        "## Signature",
+        "Sincerely,",
+        "{{SENDER_NAME}}",
+      ].join("\n");
+      assert.ok(docText.length > 50_000);
+
+      let seenUrl = "";
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        seenUrl = typeof input === "string" ? input : input.toString();
+        return new Response(
+          JSON.stringify({ doc_id: "doc-scan", title: "Demand Letter Draft", text: docText }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      try {
+        const res = await scanDocumentText(threadId, "doc-scan", 2, env);
+        assert.equal(
+          seenUrl,
+          `https://api.inhouse.ai/api/thread/${threadId}/document/get-text/doc-scan?version=2`,
+        );
+        assert.equal(res.threadId, threadId);
+        assert.equal(res.docId, "doc-scan");
+        assert.equal(res.version, 2);
+        assert.equal(res.title, "Demand Letter Draft");
+        assert.equal(res.totalChars, docText.length);
+        assert.equal(res.hasUnresolvedItems, true);
+        assert.equal(res.truncatedScanItems, 0);
+
+        // 6 placeholder occurrences across 5 unique tokens; markdown links, footnotes, and checkboxes excluded
+        assert.equal(res.placeholderCount, 6);
+        const byToken = new Map(res.placeholders.map((p) => [p.placeholder, p]));
+        assert.equal(byToken.get("[TBD]")?.count, 2);
+        assert.equal(byToken.get("[TBD]")?.snippets.length, 2);
+        assert.equal(byToken.get("[INSERT DATE]")?.count, 1);
+        assert.equal(byToken.get("[Client Name]")?.count, 1);
+        assert.equal(byToken.get("{{RECIPIENT_NAME}}")?.count, 1);
+        assert.equal(byToken.get("{{SENDER_NAME}}")?.count, 1);
+        assert.equal(byToken.has("[See Exhibit A]"), false);
+        assert.equal(byToken.has("[^1]"), false);
+        assert.equal(byToken.has("[ ]"), false);
+        assert.equal(byToken.has("[x]"), false);
+
+        assert.equal(res.todoCount, 3);
+        assert.deepEqual(
+          res.todos.map((t) => t.marker),
+          ["TODO", "FIXME", "XXX"],
+        );
+
+        assert.equal(res.draftingNoteCount, 4);
+        assert.equal(res.draftingNotes.length, 3);
+        assert.equal(res.draftingNotes[0]?.heading, "## Drafting Notes");
+        assert.deepEqual(
+          res.draftingNotes[0]?.items.map((x) => x.text),
+          ["Confirm exact invoice balance before sending.", "Attach Exhibit B PDF."],
+        );
+        assert.equal(res.draftingNotes[1]?.heading, "### Open Questions");
+        assert.deepEqual(
+          res.draftingNotes[1]?.items.map((x) => x.text),
+          ["Did respondent acknowledge receipt on May 3?"],
+        );
+        assert.equal(res.draftingNotes[2]?.heading, "Clarifying Questions:");
+        assert.deepEqual(
+          res.draftingNotes[2]?.items.map((x) => x.text),
+          ["Was written cure notice delivered by certified mail?"],
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  it("caps extracted items cleanly and reports zero unresolved items on clean documents", async () => {
+    await withTempDir(async (dir) => {
+      const { env } = makeEnv(dir);
+      const origFetch = globalThis.fetch;
+      const threadId = "12345678-1234-1234-1234-123456789012";
+      const manyPlaceholders = Array.from({ length: 65 }, (_, idx) => `[FIELD_${idx}]`).join(" ");
+      let bodyText = manyPlaceholders;
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ text: bodyText }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      try {
+        const capped = await scanDocumentText(threadId, "doc-many", undefined, env);
+        assert.equal(capped.placeholderCount, 65);
+        assert.equal(capped.placeholders.length, 50);
+        assert.equal(capped.truncatedScanItems, 15);
+        assert.equal(capped.hasUnresolvedItems, true);
+
+        bodyText = "Final executed agreement with no unresolved items.";
+        const clean = await scanDocumentText(threadId, "doc-clean", undefined, env);
+        assert.equal(clean.placeholderCount, 0);
+        assert.equal(clean.todoCount, 0);
+        assert.equal(clean.draftingNoteCount, 0);
+        assert.equal(clean.hasUnresolvedItems, false);
+        assert.equal(clean.truncatedScanItems, 0);
+        assert.deepEqual(clean.placeholders, []);
+        assert.deepEqual(clean.todos, []);
+        assert.deepEqual(clean.draftingNotes, []);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
   });
 });

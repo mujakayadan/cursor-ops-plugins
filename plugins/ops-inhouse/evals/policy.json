@@ -48,6 +48,18 @@
     }
   },
   {
+    "name": "document scan read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-inhouse-read",
+      "mcpTool": "inhouse_document_scan",
+      "toolInput": "{\"threadId\":\"12345678-1234-1234-1234-123456789012\",\"docId\":\"doc-123\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
     "name": "write tool asks",
     "event": "beforeMcp",
     "input": {
