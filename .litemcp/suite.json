@@ -105,6 +105,10 @@
     {
       "name": "ops-bitwarden",
       "source": "./plugins/ops-bitwarden"
+    },
+    {
+      "name": "ops-zenodo",
+      "source": "./plugins/ops-zenodo"
     }
   ],
   "hub": {

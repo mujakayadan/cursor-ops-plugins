@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "ops-zenodo-read": {
+      "url": "http://127.0.0.1:47821/mcp/zenodo",
+      "headers": {
+        "Authorization": "Bearer ${env:OPS_MCP_TOKEN}"
+      }
+    },
+    "ops-zenodo-write": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/lib/core/run-mcp.ts",
+        "--tier",
+        "write"
+      ]
+    }
+  }
+}
