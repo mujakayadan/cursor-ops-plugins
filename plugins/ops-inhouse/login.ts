@@ -356,6 +356,33 @@ function sendJson(res: ServerResponse, status: number, payload: Record<string, u
   res.end(`${JSON.stringify(payload)}\n`);
 }
 
+function rejectRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  payload: Record<string, unknown>,
+  maxDrainBytes = MAX_BODY_BYTES * 4,
+): void {
+  // Drain bounded bodies cleanly with Connection: close; destroying the socket immediately leaves
+  // unread loopback bytes in Windows Winsock, triggering TCP RST (ECONNRESET in fetch()).
+  let drained = 0;
+  let aborted = false;
+  req.on("error", () => undefined);
+  if (!req.complete) {
+    req.on("data", (chunk: Buffer) => {
+      if (aborted) return;
+      drained += chunk.length;
+      if (drained > maxDrainBytes) {
+        aborted = true;
+        req.destroy();
+      }
+    });
+    req.resume();
+  }
+  res.setHeader("Connection", "close");
+  sendJson(res, status, payload);
+}
+
 function applySecurityHeaders(req: IncomingMessage, res: ServerResponse): boolean {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -472,13 +499,13 @@ export async function startLoopbackReceiver(options?: {
   const server = createServer((req, res) => {
     void (async () => {
       if (!applySecurityHeaders(req, res)) {
-        sendJson(res, 403, { ok: false, error: "origin not allowed" });
+        rejectRequest(req, res, 403, { ok: false, error: "origin not allowed" });
         return;
       }
 
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname !== CALLBACK_PATH) {
-        sendJson(res, 404, { ok: false, error: "not found" });
+        rejectRequest(req, res, 404, { ok: false, error: "not found" });
         return;
       }
 
@@ -495,7 +522,7 @@ export async function startLoopbackReceiver(options?: {
 
       if (req.method !== "POST") {
         res.setHeader("Allow", "POST, OPTIONS");
-        sendJson(res, 405, { ok: false, error: "method not allowed" });
+        rejectRequest(req, res, 405, { ok: false, error: "method not allowed" });
         return;
       }
 
@@ -503,14 +530,12 @@ export async function startLoopbackReceiver(options?: {
         typeof req.headers["x-ops-nonce"] === "string" ? req.headers["x-ops-nonce"] : undefined;
       const providedNonce = url.searchParams.get("nonce") ?? headerNonce;
       if (!nonceMatches(providedNonce, nonce)) {
-        req.resume();
-        sendJson(res, 403, { ok: false, error: "invalid or missing nonce" });
+        rejectRequest(req, res, 403, { ok: false, error: "invalid or missing nonce" });
         return;
       }
 
       if (settled) {
-        req.resume();
-        sendJson(res, 409, { ok: false, error: "login already completed" });
+        rejectRequest(req, res, 409, { ok: false, error: "login already completed" });
         return;
       }
 
@@ -519,12 +544,10 @@ export async function startLoopbackReceiver(options?: {
         rawBody = await readLimitedBody(req, MAX_BODY_BYTES);
       } catch (err) {
         if (err instanceof PayloadTooLargeError) {
-          res.setHeader("Connection", "close");
-          res.once("finish", () => req.destroy());
-          sendJson(res, 413, { ok: false, error: err.message });
+          rejectRequest(req, res, 413, { ok: false, error: err.message });
           return;
         }
-        sendJson(res, 400, { ok: false, error: "failed to read request body" });
+        rejectRequest(req, res, 400, { ok: false, error: "failed to read request body" });
         return;
       }
 
@@ -536,12 +559,12 @@ export async function startLoopbackReceiver(options?: {
           nonce,
         );
         if (!bodyNonceValid) {
-          sendJson(res, 403, { ok: false, error: "invalid or missing nonce" });
+          rejectRequest(req, res, 403, { ok: false, error: "invalid or missing nonce" });
           return;
         }
         validated = validateToken(rawToken, nowMs());
       } catch (err) {
-        sendJson(res, 400, {
+        rejectRequest(req, res, 400, {
           ok: false,
           error: err instanceof Error ? err.message : "invalid token",
         });
@@ -550,8 +573,13 @@ export async function startLoopbackReceiver(options?: {
 
       settled = true;
       if (timeoutHandle) clearTimeout(timeoutHandle);
+      res.setHeader("Connection", "close");
+      res.once("finish", () => {
+        server.close();
+        server.closeIdleConnections?.();
+        server.unref();
+      });
       sendJson(res, 200, { ok: true, expiresAt: validated.meta.expiresAt });
-      closeServer();
       resolveToken(validated);
     })();
   });
