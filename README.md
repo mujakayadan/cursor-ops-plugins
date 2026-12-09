@@ -20,9 +20,9 @@
 
 # tickit
 
-Canonical agentic toolkit compiled via `litemcp`. Author 25 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
+Canonical agentic toolkit compiled via `litemcp`. Author 26 modular plugins once in `.litemcp/` format, then compile native bundles for **Cursor**, **Antigravity**, **Claude Code**, **Gemini CLI**, **Codex**, **OpenCode**, and **Copilot**. Provider plugins operate external systems with separate read and write tiers, while guardrail, review, architecture, authoring, memory, research, and scaffolding plugins share one policy and standards core with zero runtime dependencies.
 
-[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 25-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
+[`.litemcp/suite.json`](.litemcp/suite.json) declares the full 26-plugin suite and its shared read-hub entrypoint ([`scripts/hub.ts`](scripts/hub.ts)). Each provider plugin ships:
 
 | Layer | What it is | Where |
 |---|---|---|
@@ -34,7 +34,7 @@ Canonical agentic toolkit compiled via `litemcp`. Author 25 modular plugins once
 
 ## What's inside
 
-- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-bitwarden`, `ops-inhouse`, `ops-yarba`, and `ops-rea` (pinned `rea-agents` MCP bridge).
+- **External providers:** `ops-github`, `ops-digitalocean`, `ops-vercel`, `ops-aws`, `ops-msgraph`, `ops-google`, `ops-bitwarden`, `ops-inhouse`, `ops-yarba`, `ops-zenodo`, and `ops-rea` (pinned `rea-agents` MCP bridge).
 - **Scaffolding and architecture:** `ops-scaffold` generates Python, TypeScript, and Java projects from Copier templates ([Scaffolders](#scaffolders)); `ops-architecture` writes `ARCHITECTURE.md`, ADRs, `docs/runbook.md`, `TODO.md`, and cloud icon diagrams ([Architecture and delivery plans](#architecture-and-delivery-plans)).
 - **Diagram and paper authoring:** `ops-mermaid` and `ops-latex` render Mermaid diagrams, LaTeX documents, and TikZ figures with local preview PNGs ([Authoring](#authoring-mermaid-and-latex)).
 - **Guardrails and control plane:** `ops-core` enforces secret blocking, [safety guardrails](#safety-guardrails), third-party MCP policies, audit logging, and the operating-model rule; `ops-control` inspects suite status, audits, reviews, enabled plugins, user profiles, and feedback reports, and ships the `suite-maintainer` agent and workflow ([Suite control](#suite-control)).
@@ -75,7 +75,7 @@ Install **Git**, **Node.js `>= 24`**, **pnpm**, and **`litemcp`**, then clone `t
 git clone https://github.com/mujakayadan/tickit.git ~/code/tickit
 cd ~/code/tickit
 
-# Inspect the canonical suite manifest and all 25 plugins
+# Inspect the canonical suite manifest and all 26 plugins
 litemcp inspect .
 
 # Initialize ~/.ops/ (config.json, 0600 serve.token, OPS_MCP_TOKEN, ops launcher)
@@ -200,7 +200,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/runbook.md](docs/runbook.md) fo
 ## Repository layout
 
 ```text
-.litemcp/suite.json              # canonical 25-plugin suite manifest + hub.entry
+.litemcp/suite.json              # canonical 26-plugin suite manifest + hub.entry
 packages/core/                   # shared core (vendored into plugins/*/lib/core/)
 plugins/
   ops-core/                      # cross-cutting guardrails, rules, skills, ops-investigator
@@ -294,11 +294,12 @@ Every supported harness keeps local sessions tied to the workspace folder opened
 - **Write (blind secret broker, always approved):** `bitwarden_sync`, `bitwarden_inject_env` (writes mapped fields into `.env` files at `0o600` with typed `confirm: "inject:<basename>"`, returning only path and written key names), `bitwarden_create_login`, and `bitwarden_rotate_password` (generates 20–128 char passwords in Node with typed `confirm: "rotate:<id>"`, never returning plaintext secrets).
 - **Guards:** `providers.bitwarden.scope.allowedRoots` fences `.env` targets, and `beforeShell` denies secret-printing `bw` commands (`bw get password|totp|notes|exposed|exposure|item|attachment`, `bw list items`, `bw export`, `bw unlock --raw`, `bw serve`, `--session`). See `bitwarden-setup` and `bitwarden-vault-ops`.
 
-### YARBA, REA, and Inhouse (`ops-yarba`, `ops-rea`, `ops-inhouse`)
+### YARBA, REA, Inhouse, and Zenodo (`ops-yarba`, `ops-rea`, `ops-inhouse`, `ops-zenodo`)
 
 - **`ops-yarba`:** reads published [YARBA](https://yarba.app) portfolios (`yarba_status`, `yarba_portfolio`) using `YARBA_PORTFOLIO_TOKEN` (`X-Portfolio-Site-Token`).
 - **`ops-rea`:** pins the upstream [REA](https://github.com/morluto/rea) (`rea-agents`) MCP in `plugins/ops-rea/mcp.json`.
 - **`ops-inhouse`:** creates and queries [Inhouse](https://www.inhouse.ai) threads, uploads evidence (`<= 25 MB`), posts thread replies, polls thread completion, reads/paginates messages, document library, and document text (`offset`/`limit`), and saves documents to disk (`inhouse_document_save`) using the live token in `~/.ops/inhouse.token` or `INHOUSE_ACCESS_TOKEN` (`ops inhouse login`, `ops inhouse status`, immediate effect with no restart; see `inhouse-setup`).
+- **`ops-zenodo`:** reads and publishes [Zenodo](https://zenodo.org) depositions (`zenodo_status`, `zenodo_deposition_list`, `zenodo_deposition_get`, `zenodo_deposition_create`, `zenodo_deposition_update`, `zenodo_file_upload`, `zenodo_deposition_publish`, `zenodo_deposition_newversion`) against production (`ZENODO_TOKEN`) or sandbox (`ZENODO_SANDBOX_TOKEN || ZENODO_TOKEN`) with serialized 1,500 ms inter-request spacing, `429`/`502`/`503`/`504` backoff, immediate zero-retry fail-fast on WAF HTML `403` blocks, `providers.zenodo.scope.allowedRoots` upload fencing (`<= 50 MB`), and `beforeShell` steering (`zenodo-use-mcp`; see `zenodo-archival`).
 
 ## Automatic code review
 
@@ -457,6 +458,7 @@ See [config.example.json](config.example.json) for defaults.
 | `providers.msgraph.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed mail/calendar domains, preferred connection, and default time zone |
 | `providers.google.scope.allowedRecipientDomains` / `account` / `timeZone` | `[]` / `null` / `null` | Allowed Gmail/Drive/Calendar domains, default account, and time zone |
 | `providers.bitwarden.scope.allowedRoots` | `[]` (anywhere) | Allowed target directories for `bitwarden_inject_env` `.env` writes |
+| `providers.zenodo.scope.allowedRoots` | `[]` (anywhere) | Allowed source directories for `zenodo_file_upload` (`~/.ops/` always blocked) |
 | `providers.mermaid.browserPath` / `providers.latex.engine` | `null` | Browser executable for Mermaid and default TeX engine |
 | `providers.{mermaid,latex}.scope.allowedRoots` | `[]` (anywhere) | Allowed read/write roots for rendered assets |
 | `thirdPartyMcp.{read,write,privileged,unknown}` | allow / ask / ask / allow | Policy for third-party MCP servers plus `serverOverrides` |
