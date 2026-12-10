@@ -11,7 +11,8 @@ description: Deliver a change as a GitHub pull request end-to-end with the ops-g
 - Write the body as **Summary** (why), **Changes** (what), **Testing** (evidence), **Risk/Rollback**.
 
 ## Keep green
-- `github_pr_checks` until no `pending`. For failures, follow `github-ci-triage`.
+- Wait event-driven instead of chaining `schedule` polling timers: launch `ops github pr-wait <owner/repo>#<n>` in the background (`WaitMsBeforeAsync: 500`, `NotificationTimeoutSeconds: 900`) and end your turn to wake once when all checks pass or the first check fails. For point-in-time inspection use `github_pr_checks`; for failures follow `github-ci-triage`.
+- On repositories with GitHub auto-merge and branch protection enabled, use `github_pr_auto_merge` when no follow-up agent work is needed after merge.
 
 ## Review loop
 - Read the feedback with `github_pr_view` and `github_issue_view` (PR comments share the issue thread).

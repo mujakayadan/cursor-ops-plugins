@@ -1304,6 +1304,89 @@ const tools = [
     },
   }),
   tool({
+    name: "github_pr_auto_merge",
+    title: "Enable or disable pull request auto-merge",
+    tier: "write",
+    description:
+      "Enable or disable GitHub server-side auto-merge on a pull request under GitOps rules (features squash into dev; promotions into main use merge commits; never uses --admin). When a repository lacks auto-merge or branch protection rules, fails cleanly and recommends `ops github pr-wait`.",
+    input: obj(
+      {
+        repo,
+        number,
+        method: oneOf(
+          ["auto", "squash", "merge"],
+          "Merge method; auto picks squash for features and merge for promotions.",
+          "auto",
+        ),
+        deleteBranch: bool("Delete the head branch after merge (never env branches).", true),
+        disable: bool("Disable previously enabled auto-merge instead of enabling it.", false),
+      },
+      ["repo", "number"],
+    ),
+    scope: ownerScope,
+    summarize: (a) =>
+      `${a.disable ? "disable" : "enable"} auto-merge on ${a.repo}#${a.number}${a.disable ? "" : ` via ${a.method}`}`,
+    run: async (a, { cli }) => {
+      const n = String(a.number);
+      if (a.disable) {
+        const output = await cli(["pr", "merge", n, "-R", a.repo, "--disable-auto"], {
+          parse: "text",
+        });
+        return { disabled: true, repo: a.repo, number: a.number, output };
+      }
+
+      const pr = await cli<{
+        baseRefName: string;
+        headRefName: string;
+        headRefOid: string;
+        isDraft: boolean;
+        state: string;
+        reviewDecision: string;
+      }>(
+        [
+          "pr",
+          "view",
+          n,
+          "-R",
+          a.repo,
+          "--json",
+          "baseRefName,headRefName,headRefOid,isDraft,state,reviewDecision",
+        ],
+        { parse: "json" },
+      );
+      if (pr.state !== "OPEN") throw new ToolError(`${a.repo}#${n} is ${pr.state}.`);
+      if (pr.isDraft) throw new ToolError(`${a.repo}#${n} is a draft; mark it ready first.`);
+      if (pr.reviewDecision === "CHANGES_REQUESTED") {
+        throw new ToolError(`${a.repo}#${n} has requested changes.`);
+      }
+      const method = mergeMethodFor(pr.baseRefName, pr.headRefName, a.method);
+      const args = [
+        "pr",
+        "merge",
+        n,
+        "-R",
+        a.repo,
+        "--auto",
+        `--${method}`,
+        "--match-head-commit",
+        pr.headRefOid,
+      ];
+      if (a.deleteBranch && !isEnvBranch(pr.headRefName)) args.push("--delete-branch");
+      try {
+        const output = await cli(args, { parse: "text" });
+        return { enabled: true, repo: a.repo, number: a.number, method, output };
+      } catch (err) {
+        const msg = errorMessage(err);
+        if (/auto.?merge.*not allowed|protected branch|not enabled/i.test(msg)) {
+          throw new ToolError(
+            `GitHub auto-merge is not enabled on ${a.repo} (${redact(msg)}). Enable repo auto-merge + branch protection, or run \`ops github pr-wait ${a.repo}#${n}\` in the background and merge via github_pr_merge when it exits.`,
+          );
+        }
+        throw err;
+      }
+    },
+  }),
+  tool({
     name: "github_repo_create",
     title: "Create repository",
     tier: "write",
@@ -1789,7 +1872,7 @@ const shellRules: ShellRule[] = [
     decision: "deny",
     re: new RegExp(`${gh}(pr|issue|run|workflow|repo|release|search|project|api)(?=\\s|$)`, "i"),
     reason:
-      "Use ops-github MCP tools instead of raw `gh` (`github_pr_list`, `github_pr_view`, `github_pr_checks`, `github_pr_create`, `github_pr_edit`, `github_pr_comment`, `github_pr_merge`, `github_issue_*`, `github_run_*`, `github_repo_*`, `github_release_list`, `github_search_code`, `github_project_*`, `github_api_get`). Keep `gh auth`, `gh --version`/`--help`, and `gh secret|variable` for setup and secrets.",
+      "Use ops-github MCP tools instead of raw `gh` (`github_pr_list`, `github_pr_view`, `github_pr_checks`, `github_pr_create`, `github_pr_edit`, `github_pr_comment`, `github_pr_merge`, `github_pr_auto_merge`, `github_issue_*`, `github_run_*`, `github_repo_*`, `github_release_list`, `github_search_code`, `github_project_*`, `github_api_get`), or `ops github pr-wait <owner/repo>#<n>` for event-driven CI waiting. Keep `gh auth`, `gh --version`/`--help`, and `gh secret|variable` for setup and secrets.",
   },
   {
     id: "gh-secret",

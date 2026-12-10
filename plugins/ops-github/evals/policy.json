@@ -60,6 +60,18 @@
     }
   },
   {
+    "name": "auto-merge asks for approval",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-github-write",
+      "mcpTool": "github_pr_auto_merge",
+      "toolInput": "{\"repo\":\"acme/app\",\"number\":1}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
     "name": "repo bootstrap asks for approval",
     "event": "beforeMcp",
     "input": {
