@@ -118,5 +118,29 @@
     "expect": {
       "decision": "deny"
     }
+  },
+  {
+    "name": "privileged toggle asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-write",
+      "mcpTool": "control_privileged_set",
+      "toolInput": "{\"provider\":\"digitalocean\",\"allowPrivileged\":true,\"confirm\":\"privileged:digitalocean:enable\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "privileged toggle denied on read server",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-control-read",
+      "mcpTool": "control_privileged_set",
+      "toolInput": "{\"provider\":\"all\",\"allowPrivileged\":true,\"confirm\":\"privileged:all:enable\"}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
   }
 ]
