@@ -24,11 +24,12 @@ description: Inspect and adjust the ops plugin suite with the ops-control tools.
 Each change asks the user for approval.
 - `control_review_set` turns reviews or a single lens (`security`, `performance`, `standards`, `docs`) on or off, or tunes `maxRounds`, `minChangedLines` and `maxFiles`. It applies from the next prompt.
 - `control_plugin_set` updates `suite.disabledPlugins` in `~/.ops/config.json` (`ops-core` and `ops-control` always stay enabled). Recompile the active harness bundle (`litemcp compile` or `ops install --to <harness>`) and reload the harness session to apply.
+- `control_privileged_set` enables or disables `tier: "privileged"` tools (destroy, reboot, power-off, promote, rollback, visibility changes) for a single provider or `"all"` in `~/.ops/config.json`, with optional `protectedTags`. Requires both user approval (`ask`) and typed `confirm` (`"privileged:<provider>:enable"` or `"privileged:<provider>:disable"`). Privileged tools themselves still require user approval and typed confirmation on every call. Run `ops serve --restart` and reload the harness session to refresh tool lists.
 
 ## Not here
 
 These stay with the user, outside the agent:
-- the guardrail overrides, privileged tools (`allowPrivileged`), credentials, scope and third-party MCP policy in `~/.ops/config.json`;
+- the guardrail overrides, credentials, non-tag scope limits and third-party MCP policy in `~/.ops/config.json`;
 - compiled harness hook and MCP config files on disk.
 
 Never work around this by editing those files from the shell; the guardrails deny it.
