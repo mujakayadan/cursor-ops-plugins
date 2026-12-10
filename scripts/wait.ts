@@ -1,0 +1,771 @@
+/**
+ * Event-driven waiters for CI checks, deployments, and local litemcp hub events.
+ * Designed to run as a single background command so agents wake once on completion
+ * instead of chaining polling timers.
+ */
+import { spawnSync } from "node:child_process";
+import { resolveBinary } from "../packages/core/cli.ts";
+import { SERVE_ORIGIN, serveToken } from "../packages/core/suite.ts";
+
+export const DEFAULT_WAIT_TIMEOUT_SEC = 900;
+export const DEFAULT_WAIT_INTERVAL_SEC = 10;
+export const MAX_BACKOFF_INTERVAL_SEC = 30;
+const PR_REF_RE = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]*)$/;
+
+export const WAIT_USAGE = `ops wait — event-driven waiters for CI checks, deployments, and hub events
+
+  ops wait pr <owner/repo>#<n> [--timeout <sec>] [--interval <sec>] [--no-fail-fast] [--json]
+  ops wait vercel <deployment-id-or-url> [--timeout <sec>] [--interval <sec>] [--json]
+  ops wait do <app-id> [--deployment <id>] [--timeout <sec>] [--interval <sec>] [--json]
+  ops wait event --topic <pattern> [--after-seq <n>] [--timeout <sec>] [--json]
+  ops wait publish --topic <topic> [--source <src>] [--payload <json>]
+
+Aliases:
+  ops github pr-wait <owner/repo>#<n> [options]
+  ops vercel deploy-wait <deployment-id-or-url> [options]
+  ops do deploy-wait <app-id> [options]
+
+Exit codes:
+  0    completed / passed / ready
+  1    failed check or deployment
+  124  timed out before reaching a terminal state`;
+
+export interface PrCheck {
+  name: string;
+  state: string;
+  bucket: string;
+  workflow?: string;
+  link?: string;
+}
+
+export interface WaitDeps {
+  hubOrigin?: string;
+  token?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: () => number;
+  sleepMs?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  stdout?: (line: string) => void;
+  stderr?: (line: string) => void;
+  fetchPrChecks?: (repo: string, number: number) => Promise<PrCheck[]>;
+  fetchVercelDeployment?: (idOrUrl: string) => Promise<Record<string, unknown>>;
+  fetchDoDeployments?: (appId: string) => Promise<Array<Record<string, unknown>>>;
+}
+
+export function parsePrRef(raw: string): { repo: string; number: number } {
+  const m = PR_REF_RE.exec(raw.trim());
+  if (!m?.[1] || !m[2]) {
+    throw new Error(`Invalid PR reference "${raw}". Expected <owner>/<repo>#<number>.`);
+  }
+  return { repo: m[1], number: Number(m[2]) };
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function authHeaders(token: string | undefined): Record<string, string> {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
+/** Call a read-tier MCP tool through the local litemcp HTTP hub. */
+export async function callHubTool<T = unknown>(
+  server: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  deps: Pick<WaitDeps, "hubOrigin" | "token" | "fetchImpl"> = {},
+): Promise<T> {
+  const origin = deps.hubOrigin ?? SERVE_ORIGIN;
+  const token = deps.token ?? serveToken();
+  const fetchFn = deps.fetchImpl ?? fetch;
+  if (!token) {
+    throw new Error("Hub token unavailable (run `ops serve --background` or `ops install`).");
+  }
+  const res = await fetchFn(`${origin}/mcp/${server}`, {
+    method: "POST",
+    headers: {
+      ...authHeaders(token),
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: toolName, arguments: args },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Hub ${server}/${toolName} returned HTTP ${res.status}`);
+  }
+  const rpc = (await res.json()) as {
+    error?: { message?: string };
+    result?: { isError?: boolean; content?: Array<{ type?: string; text?: string }> };
+  };
+  if (rpc.error) {
+    throw new Error(rpc.error.message ?? `RPC error from ${server}/${toolName}`);
+  }
+  const text = rpc.result?.content?.find((c) => typeof c.text === "string")?.text ?? "";
+  if (rpc.result?.isError) {
+    throw new Error(text || `${toolName} failed`);
+  }
+  if (!text.trim()) return {} as T;
+  return JSON.parse(text) as T;
+}
+
+/** Best-effort publish of a terminal event onto the local litemcp EventBus. */
+export async function publishHubEvent(
+  topic: string,
+  payload: Record<string, unknown>,
+  source = "ops-wait",
+  deps: Pick<WaitDeps, "hubOrigin" | "token" | "fetchImpl"> = {},
+): Promise<Record<string, unknown> | null> {
+  const origin = deps.hubOrigin ?? SERVE_ORIGIN;
+  const token = deps.token ?? serveToken();
+  const fetchFn = deps.fetchImpl ?? fetch;
+  if (!token) return null;
+  try {
+    const res = await fetchFn(`${origin}/events`, {
+      method: "POST",
+      headers: {
+        ...authHeaders(token),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ topic, source, payload }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+interface SseWakeHandle {
+  waitForWake(ms: number): Promise<boolean>;
+  close(): void;
+}
+
+/**
+ * Subscribe to the hub SSE stream so pushed webhook/relay events wake the waiter immediately;
+ * degrades silently to normal sleep when the hub is absent or does not expose /events/stream.
+ */
+function startSseWakeSubscription(
+  topicFilter: string,
+  deps: Pick<WaitDeps, "hubOrigin" | "token" | "fetchImpl" | "sleepMs">,
+): SseWakeHandle {
+  const origin = deps.hubOrigin ?? SERVE_ORIGIN;
+  const token = deps.token ?? serveToken();
+  const fetchFn = deps.fetchImpl ?? fetch;
+  const sleepFn = deps.sleepMs ?? abortableSleep;
+
+  const streamAbort = new AbortController();
+  let wakeController: AbortController | undefined;
+  let pendingWake = false;
+
+  const triggerWake = (): void => {
+    pendingWake = true;
+    wakeController?.abort();
+  };
+
+  if (token) {
+    void (async () => {
+      try {
+        const res = await fetchFn(
+          `${origin}/events/stream?topic=${encodeURIComponent(topicFilter)}`,
+          {
+            headers: {
+              ...authHeaders(token),
+              accept: "text/event-stream",
+            },
+            signal: streamAbort.signal,
+          },
+        );
+        if (!res.ok || !res.body) return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!streamAbort.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            if (frame.includes("data:")) {
+              triggerWake();
+            }
+          }
+        }
+      } catch {
+        // Hub absent, older hub without /events/stream, or closed cleanly.
+      }
+    })();
+  }
+
+  return {
+    async waitForWake(ms: number): Promise<boolean> {
+      if (pendingWake) {
+        pendingWake = false;
+        return true;
+      }
+      const ac = new AbortController();
+      wakeController = ac;
+      try {
+        await sleepFn(ms, ac.signal);
+      } finally {
+        if (wakeController === ac) wakeController = undefined;
+      }
+      if (pendingWake) {
+        pendingWake = false;
+        return true;
+      }
+      return false;
+    },
+    close(): void {
+      streamAbort.abort();
+      wakeController?.abort();
+    },
+  };
+}
+
+function fallbackGhPrChecks(repo: string, number: number): PrCheck[] {
+  const gh = resolveBinary("gh");
+  const result = spawnSync(
+    gh.command,
+    [
+      ...gh.prefixArgs,
+      "pr",
+      "checks",
+      String(number),
+      "-R",
+      repo,
+      "--json",
+      "name,state,bucket,workflow,link",
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
+  if (result.status !== 0 && result.status !== 1 && result.status !== 8) {
+    throw new Error(result.stderr?.trim() || `gh pr checks exited ${result.status}`);
+  }
+  const text = result.stdout.trim();
+  return text.startsWith("[") ? (JSON.parse(text) as PrCheck[]) : [];
+}
+
+export interface PrWaitSummary {
+  status: "pass" | "fail" | "timeout";
+  repo: string;
+  number: number;
+  elapsedSec: number;
+  counts: { total: number; pass: number; fail: number; pending: number; skipping: number };
+  failed: PrCheck[];
+  checks: PrCheck[];
+}
+
+export function summarizeChecks(checks: PrCheck[]): {
+  total: number;
+  pass: number;
+  fail: number;
+  pending: number;
+  skipping: number;
+  failed: PrCheck[];
+} {
+  let pass = 0;
+  let fail = 0;
+  let pending = 0;
+  let skipping = 0;
+  const failed: PrCheck[] = [];
+
+  for (const check of checks) {
+    const bucket = (check.bucket ?? "").toLowerCase();
+    if (bucket === "pass") pass += 1;
+    else if (bucket === "skipping") skipping += 1;
+    else if (bucket === "fail" || bucket === "cancel") {
+      fail += 1;
+      failed.push(check);
+    } else {
+      pending += 1;
+    }
+  }
+  return { total: checks.length, pass, fail, pending, skipping, failed };
+}
+
+export async function waitForPrChecks(
+  options: {
+    repo: string;
+    number: number;
+    timeoutSec?: number | undefined;
+    intervalSec?: number | undefined;
+    failFast?: boolean | undefined;
+    json?: boolean | undefined;
+  },
+  deps: WaitDeps = {},
+): Promise<{ exitCode: number; summary: PrWaitSummary }> {
+  const timeoutSec = Math.max(1, options.timeoutSec ?? DEFAULT_WAIT_TIMEOUT_SEC);
+  const baseIntervalSec = Math.max(1, options.intervalSec ?? DEFAULT_WAIT_INTERVAL_SEC);
+  const failFast = options.failFast ?? true;
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const stdout = deps.stdout ?? ((line: string) => console.log(line));
+  const stderr = deps.stderr ?? ((line: string) => console.error(line));
+
+  const fetchChecks =
+    deps.fetchPrChecks ??
+    (async (repo: string, number: number): Promise<PrCheck[]> => {
+      try {
+        return await callHubTool<PrCheck[]>("github", "github_pr_checks", { repo, number }, deps);
+      } catch {
+        return fallbackGhPrChecks(repo, number);
+      }
+    });
+
+  const startedAt = nowMs();
+  const deadline = startedAt + timeoutSec * 1000;
+  const sse = startSseWakeSubscription("github.*", deps);
+  let currentIntervalSec = baseIntervalSec;
+  let lastChecks: PrCheck[] = [];
+  let lastProgressKey = "";
+
+  const emit = async (status: PrWaitSummary["status"], exitCode: number) => {
+    const counts = summarizeChecks(lastChecks);
+    const summary: PrWaitSummary = {
+      status,
+      repo: options.repo,
+      number: options.number,
+      elapsedSec: Math.max(0, Math.round((nowMs() - startedAt) / 1000)),
+      counts: {
+        total: counts.total,
+        pass: counts.pass,
+        fail: counts.fail,
+        pending: counts.pending,
+        skipping: counts.skipping,
+      },
+      failed: counts.failed,
+      checks: lastChecks,
+    };
+
+    const topic =
+      status === "pass"
+        ? "github.pr.checks.passed"
+        : status === "fail"
+          ? "github.pr.checks.failed"
+          : "github.pr.checks.timeout";
+    await publishHubEvent(
+      topic,
+      {
+        repo: options.repo,
+        number: options.number,
+        status,
+        counts: summary.counts,
+      },
+      "ops-wait",
+      deps,
+    );
+
+    if (options.json) {
+      stdout(JSON.stringify(summary, null, 2));
+    } else if (status === "pass") {
+      stdout(
+        `PASS ${options.repo}#${options.number}: ${counts.pass}/${counts.total} checks passed (${summary.elapsedSec}s)`,
+      );
+    } else if (status === "fail") {
+      stdout(
+        `FAIL ${options.repo}#${options.number}: ${counts.fail} failed, ${counts.pass} passed, ${counts.pending} pending (${summary.elapsedSec}s)`,
+      );
+      for (const f of counts.failed) {
+        stdout(`  - ${f.name} [${f.state}]${f.link ? ` ${f.link}` : ""}`);
+      }
+    } else {
+      stdout(
+        `TIMEOUT ${options.repo}#${options.number} after ${summary.elapsedSec}s (${counts.pass} pass, ${counts.fail} fail, ${counts.pending} pending)`,
+      );
+    }
+    return { exitCode, summary };
+  };
+
+  try {
+    while (true) {
+      lastChecks = await fetchChecks(options.repo, options.number);
+      const counts = summarizeChecks(lastChecks);
+      const progressKey = `${counts.pass}/${counts.fail}/${counts.pending}/${counts.total}`;
+      if (progressKey !== lastProgressKey) {
+        lastProgressKey = progressKey;
+        stderr(
+          `[ops-wait] ${options.repo}#${options.number}: ${counts.pass} pass, ${counts.fail} fail, ${counts.pending} pending (${counts.total} total)`,
+        );
+      }
+
+      if (counts.fail > 0 && (failFast || counts.pending === 0)) {
+        return await emit("fail", 1);
+      }
+      if (counts.total > 0 && counts.pending === 0 && counts.fail === 0) {
+        return await emit("pass", 0);
+      }
+
+      const remainingMs = deadline - nowMs();
+      if (remainingMs <= 0) {
+        return await emit("timeout", 124);
+      }
+
+      const wokeByEvent = await sse.waitForWake(Math.min(remainingMs, currentIntervalSec * 1000));
+      currentIntervalSec = wokeByEvent
+        ? baseIntervalSec
+        : Math.min(MAX_BACKOFF_INTERVAL_SEC, Math.round(currentIntervalSec * 1.5));
+    }
+  } finally {
+    sse.close();
+  }
+}
+
+export async function waitForVercelDeployment(
+  options: {
+    idOrUrl: string;
+    timeoutSec?: number | undefined;
+    intervalSec?: number | undefined;
+    json?: boolean | undefined;
+  },
+  deps: WaitDeps = {},
+): Promise<number> {
+  const timeoutSec = Math.max(1, options.timeoutSec ?? DEFAULT_WAIT_TIMEOUT_SEC);
+  const baseIntervalSec = Math.max(1, options.intervalSec ?? DEFAULT_WAIT_INTERVAL_SEC);
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const stdout = deps.stdout ?? ((line: string) => console.log(line));
+  const stderr = deps.stderr ?? ((line: string) => console.error(line));
+  const fetchDep =
+    deps.fetchVercelDeployment ??
+    ((idOrUrl: string) =>
+      callHubTool<Record<string, unknown>>("vercel", "vercel_deployment_get", { idOrUrl }, deps));
+
+  const startedAt = nowMs();
+  const deadline = startedAt + timeoutSec * 1000;
+  const sse = startSseWakeSubscription("vercel.*", deps);
+  let intervalSec = baseIntervalSec;
+  let lastState = "";
+
+  try {
+    while (true) {
+      const dep = await fetchDep(options.idOrUrl);
+      const state = String(dep.readyState ?? dep.state ?? "UNKNOWN").toUpperCase();
+      if (state !== lastState) {
+        lastState = state;
+        stderr(`[ops-wait] vercel ${options.idOrUrl}: ${state}`);
+      }
+      if (state === "READY" || state === "ERROR" || state === "CANCELED") {
+        const elapsedSec = Math.max(0, Math.round((nowMs() - startedAt) / 1000));
+        await publishHubEvent(
+          "vercel.deployment.terminal",
+          { idOrUrl: options.idOrUrl, state, url: dep.url ?? null },
+          "ops-wait",
+          deps,
+        );
+        if (options.json) {
+          stdout(JSON.stringify({ status: state, elapsedSec, deployment: dep }, null, 2));
+        } else {
+          stdout(`${state} vercel ${options.idOrUrl} (${elapsedSec}s)`);
+        }
+        return state === "READY" ? 0 : 1;
+      }
+      const remainingMs = deadline - nowMs();
+      if (remainingMs <= 0) {
+        if (options.json) {
+          stdout(
+            JSON.stringify({ status: "TIMEOUT", idOrUrl: options.idOrUrl, lastState }, null, 2),
+          );
+        } else {
+          stdout(`TIMEOUT vercel ${options.idOrUrl} (last state: ${lastState})`);
+        }
+        return 124;
+      }
+      const woke = await sse.waitForWake(Math.min(remainingMs, intervalSec * 1000));
+      intervalSec = woke
+        ? baseIntervalSec
+        : Math.min(MAX_BACKOFF_INTERVAL_SEC, Math.round(intervalSec * 1.5));
+    }
+  } finally {
+    sse.close();
+  }
+}
+
+export async function waitForDoDeployment(
+  options: {
+    appId: string;
+    deploymentId?: string | undefined;
+    timeoutSec?: number | undefined;
+    intervalSec?: number | undefined;
+    json?: boolean | undefined;
+  },
+  deps: WaitDeps = {},
+): Promise<number> {
+  const timeoutSec = Math.max(1, options.timeoutSec ?? DEFAULT_WAIT_TIMEOUT_SEC);
+  const baseIntervalSec = Math.max(1, options.intervalSec ?? DEFAULT_WAIT_INTERVAL_SEC);
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const stdout = deps.stdout ?? ((line: string) => console.log(line));
+  const stderr = deps.stderr ?? ((line: string) => console.error(line));
+  const fetchDeps =
+    deps.fetchDoDeployments ??
+    (async (appId: string) => {
+      const res = await callHubTool<
+        Array<Record<string, unknown>> | { deployments?: Array<Record<string, unknown>> }
+      >("digitalocean", "digitalocean_app_deployments", { id: appId }, deps);
+      return Array.isArray(res) ? res : (res.deployments ?? []);
+    });
+
+  const startedAt = nowMs();
+  const deadline = startedAt + timeoutSec * 1000;
+  const sse = startSseWakeSubscription("digitalocean.*", deps);
+  let intervalSec = baseIntervalSec;
+  let lastPhase = "";
+
+  try {
+    while (true) {
+      const list = await fetchDeps(options.appId);
+      const target = options.deploymentId
+        ? list.find((d) => String(d.id ?? "") === options.deploymentId)
+        : list[0];
+      const phase = String(target?.phase ?? "UNKNOWN").toUpperCase();
+      if (phase !== lastPhase) {
+        lastPhase = phase;
+        stderr(`[ops-wait] digitalocean app ${options.appId}: ${phase}`);
+      }
+      if (
+        phase === "ACTIVE" ||
+        phase === "ERROR" ||
+        phase === "CANCELED" ||
+        phase === "SUPERSEDED"
+      ) {
+        const elapsedSec = Math.max(0, Math.round((nowMs() - startedAt) / 1000));
+        await publishHubEvent(
+          "digitalocean.deployment.terminal",
+          { appId: options.appId, deploymentId: target?.id ?? null, phase },
+          "ops-wait",
+          deps,
+        );
+        if (options.json) {
+          stdout(
+            JSON.stringify({ status: phase, elapsedSec, deployment: target ?? null }, null, 2),
+          );
+        } else {
+          stdout(`${phase} digitalocean app ${options.appId} (${elapsedSec}s)`);
+        }
+        return phase === "ACTIVE" ? 0 : 1;
+      }
+      const remainingMs = deadline - nowMs();
+      if (remainingMs <= 0) {
+        if (options.json) {
+          stdout(JSON.stringify({ status: "TIMEOUT", appId: options.appId, lastPhase }, null, 2));
+        } else {
+          stdout(`TIMEOUT digitalocean app ${options.appId} (last phase: ${lastPhase})`);
+        }
+        return 124;
+      }
+      const woke = await sse.waitForWake(Math.min(remainingMs, intervalSec * 1000));
+      intervalSec = woke
+        ? baseIntervalSec
+        : Math.min(MAX_BACKOFF_INTERVAL_SEC, Math.round(intervalSec * 1.5));
+    }
+  } finally {
+    sse.close();
+  }
+}
+
+export async function waitForHubEvent(
+  options: {
+    topic: string;
+    afterSeq?: number | undefined;
+    timeoutSec?: number | undefined;
+    json?: boolean | undefined;
+  },
+  deps: WaitDeps = {},
+): Promise<number> {
+  const origin = deps.hubOrigin ?? SERVE_ORIGIN;
+  const token = deps.token ?? serveToken();
+  const fetchFn = deps.fetchImpl ?? fetch;
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const stdout = deps.stdout ?? ((line: string) => console.log(line));
+  if (!token) {
+    throw new Error("Hub token unavailable (run `ops serve --background` or `ops install`).");
+  }
+
+  const timeoutSec = Math.max(1, options.timeoutSec ?? DEFAULT_WAIT_TIMEOUT_SEC);
+  const deadline = nowMs() + timeoutSec * 1000;
+  let afterSeq = options.afterSeq;
+
+  while (true) {
+    const remainingMs = deadline - nowMs();
+    if (remainingMs <= 0) {
+      if (options.json) stdout(JSON.stringify({ matched: false, topic: options.topic }, null, 2));
+      else stdout(`TIMEOUT waiting for event "${options.topic}"`);
+      return 124;
+    }
+    const chunkMs = Math.min(60_000, Math.max(100, remainingMs));
+    const url = new URL(`${origin}/events/wait`);
+    url.searchParams.set("topic", options.topic);
+    url.searchParams.set("timeoutMs", String(chunkMs));
+    if (afterSeq !== undefined) url.searchParams.set("afterSeq", String(afterSeq));
+
+    const res = await fetchFn(url.toString(), {
+      headers: authHeaders(token),
+      signal: AbortSignal.timeout(chunkMs + 5_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Hub /events/wait returned HTTP ${res.status}`);
+    }
+    const body = (await res.json()) as {
+      matched?: boolean;
+      lastSeq?: number;
+      event?: Record<string, unknown>;
+    };
+    if (body.matched && body.event) {
+      if (options.json) stdout(JSON.stringify(body.event, null, 2));
+      else
+        stdout(
+          `EVENT ${String(body.event.topic ?? options.topic)} #${String(body.event.seq ?? "")}`,
+        );
+      return 0;
+    }
+    if (typeof body.lastSeq === "number" && afterSeq === undefined) {
+      afterSeq = body.lastSeq;
+    }
+  }
+}
+
+function takeFlag(args: string[], i: number, flag: string): { value: string; nextIndex: number } {
+  const value = args[i + 1];
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return { value, nextIndex: i + 1 };
+}
+
+function parsePositiveInt(raw: string, flag: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${flag} must be a positive integer, got "${raw}"`);
+  }
+  return n;
+}
+
+/** CLI dispatcher for `ops wait ...`, `ops github pr-wait`, `ops vercel deploy-wait`, `ops do deploy-wait`. */
+export async function runWaitCommand(argv: string[], deps: WaitDeps = {}): Promise<number> {
+  const [sub, ...rest] = argv;
+  if (!sub || sub === "-h" || sub === "--help" || sub === "help") {
+    (deps.stdout ?? console.log)(WAIT_USAGE);
+    return 0;
+  }
+
+  let timeoutSec: number | undefined;
+  let intervalSec: number | undefined;
+  let failFast = true;
+  let json = false;
+  let topic: string | undefined;
+  let source: string | undefined;
+  let payloadRaw: string | undefined;
+  let afterSeq: number | undefined;
+  let deploymentId: string | undefined;
+  const positional: string[] = [];
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      (deps.stdout ?? console.log)(WAIT_USAGE);
+      return 0;
+    }
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--fail-fast") {
+      failFast = true;
+    } else if (arg === "--no-fail-fast") {
+      failFast = false;
+    } else if (arg === "--timeout") {
+      const taken = takeFlag(rest, i, "--timeout");
+      timeoutSec = parsePositiveInt(taken.value, "--timeout");
+      i = taken.nextIndex;
+    } else if (arg === "--interval") {
+      const taken = takeFlag(rest, i, "--interval");
+      intervalSec = parsePositiveInt(taken.value, "--interval");
+      i = taken.nextIndex;
+    } else if (arg === "--topic") {
+      const taken = takeFlag(rest, i, "--topic");
+      topic = taken.value;
+      i = taken.nextIndex;
+    } else if (arg === "--source") {
+      const taken = takeFlag(rest, i, "--source");
+      source = taken.value;
+      i = taken.nextIndex;
+    } else if (arg === "--payload") {
+      const taken = takeFlag(rest, i, "--payload");
+      payloadRaw = taken.value;
+      i = taken.nextIndex;
+    } else if (arg === "--after-seq") {
+      const taken = takeFlag(rest, i, "--after-seq");
+      const parsed = Number(taken.value);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        throw new Error(`--after-seq must be a non-negative integer, got "${taken.value}"`);
+      }
+      afterSeq = parsed;
+      i = taken.nextIndex;
+    } else if (arg === "--deployment") {
+      const taken = takeFlag(rest, i, "--deployment");
+      deploymentId = taken.value;
+      i = taken.nextIndex;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`Unknown option "${arg}".\n\n${WAIT_USAGE}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  switch (sub) {
+    case "pr":
+    case "pr-wait": {
+      const ref = positional[0];
+      if (!ref) throw new Error(`Missing <owner/repo>#<n>.\n\n${WAIT_USAGE}`);
+      const { repo, number } = parsePrRef(ref);
+      const { exitCode } = await waitForPrChecks(
+        { repo, number, timeoutSec, intervalSec, failFast, json },
+        deps,
+      );
+      return exitCode;
+    }
+    case "vercel": {
+      const idOrUrl = positional[0];
+      if (!idOrUrl) throw new Error(`Missing <deployment-id-or-url>.\n\n${WAIT_USAGE}`);
+      return await waitForVercelDeployment({ idOrUrl, timeoutSec, intervalSec, json }, deps);
+    }
+    case "do":
+    case "digitalocean": {
+      const appId = positional[0];
+      if (!appId) throw new Error(`Missing <app-id>.\n\n${WAIT_USAGE}`);
+      return await waitForDoDeployment(
+        { appId, deploymentId, timeoutSec, intervalSec, json },
+        deps,
+      );
+    }
+    case "event": {
+      if (!topic) throw new Error(`--topic <pattern> is required.\n\n${WAIT_USAGE}`);
+      return await waitForHubEvent({ topic, afterSeq, timeoutSec, json }, deps);
+    }
+    case "publish": {
+      if (!topic) throw new Error(`--topic <topic> is required.\n\n${WAIT_USAGE}`);
+      const payload = payloadRaw ? (JSON.parse(payloadRaw) as Record<string, unknown>) : {};
+      const published = await publishHubEvent(topic, payload, source ?? "ops-wait", deps);
+      if (!published) {
+        throw new Error("Failed to publish event to local hub (is `ops serve` running?).");
+      }
+      (deps.stdout ?? console.log)(JSON.stringify(published, null, 2));
+      return 0;
+    }
+    default:
+      throw new Error(`Unknown wait target "${sub}".\n\n${WAIT_USAGE}`);
+  }
+}

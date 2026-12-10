@@ -28,6 +28,7 @@ import {
   serveLogPath,
   stopServer,
 } from "./serve-client.ts";
+import { runWaitCommand, WAIT_USAGE } from "./wait.ts";
 import { worktree } from "./worktree.ts";
 
 const USAGE = `ops — manage the tickit plugin suite from the terminal
@@ -53,6 +54,14 @@ const USAGE = `ops — manage the tickit plugin suite from the terminal
   ops install [--to <harness>] [--out <dir>] [--no-user-env]
                           set up ~/.ops/, the ops command, read hub token, and compile harness bundles
   ops uninstall           remove the ops command and read hub token
+  ops wait pr|vercel|do|event|publish …
+                          event-driven waiters for CI checks, deployments, and hub events (ops wait --help)
+  ops github pr-wait <owner/repo>#<n> [options]
+                          wait fail-fast for PR checks via the local hub (alias for ops wait pr)
+  ops vercel deploy-wait <id-or-url> [options]
+                          wait for a Vercel deployment to reach a terminal state
+  ops do deploy-wait <app-id> [options]
+                          wait for a DigitalOcean App Platform deployment to reach a terminal state
   ops reports [--status open|active|all|...] [--type ...] [--component ...] [--limit <n>] [--json]
                           list local suite feedback reports from ~/.ops/feedback/reports.json`;
 
@@ -87,6 +96,10 @@ type Command =
   | "inhouse"
   | "msgraph"
   | "fs"
+  | "wait"
+  | "github"
+  | "vercel"
+  | "do"
   | "reports";
 const COMMANDS: readonly string[] = [
   ...Object.keys(SCRIPTS),
@@ -96,6 +109,10 @@ const COMMANDS: readonly string[] = [
   "inhouse",
   "msgraph",
   "fs",
+  "wait",
+  "github",
+  "vercel",
+  "do",
   "reports",
 ];
 
@@ -463,6 +480,26 @@ async function main(command: Command, args: string[]): Promise<number> {
       return msgraphCmd(args);
     case "fs":
       return fsCmd(args);
+    case "wait":
+      return runWaitCommand(args);
+    case "github": {
+      const [sub, ...rest] = args;
+      if (sub === "pr-wait") return runWaitCommand(["pr", ...rest]);
+      console.error(WAIT_USAGE);
+      return sub === "-h" || sub === "--help" || sub === undefined ? 0 : 64;
+    }
+    case "vercel": {
+      const [sub, ...rest] = args;
+      if (sub === "deploy-wait") return runWaitCommand(["vercel", ...rest]);
+      console.error(WAIT_USAGE);
+      return sub === "-h" || sub === "--help" || sub === undefined ? 0 : 64;
+    }
+    case "do": {
+      const [sub, ...rest] = args;
+      if (sub === "deploy-wait") return runWaitCommand(["do", ...rest]);
+      console.error(WAIT_USAGE);
+      return sub === "-h" || sub === "--help" || sub === undefined ? 0 : 64;
+    }
     case "reports":
       return reportsCmd(args);
     case "uninstall":

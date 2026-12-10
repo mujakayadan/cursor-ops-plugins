@@ -48,7 +48,7 @@ For `code_fix`, `feature_impl`, and `new_plugin`:
 4. **Open and merge PR:**
    - Push the branch (`git push -u origin <branch>`; never `--no-verify`).
    - Open a PR targeting `dev` via `github_pr_create` with a Conventional Commit title and `Closes #<issue>` in the body.
-   - Monitor checks with `github_pr_checks` (`github-ci-triage` on failure).
+   - Wait for checks event-driven by running `ops github pr-wait <owner/repo>#<n>` as a background command (do not chain `schedule` polling timers); follow `github-ci-triage` on failure.
    - Once green, squash-merge into `dev` via `github_pr_merge` (`method: "auto"`), which automatically opens or updates the `chore: release` promote PR (`dev -> main`) with the `main..dev` change summary.
    - Verify that an open `dev -> main` promote PR exists whenever `dev` moves ahead of `main` (never leaving stranded `dev` commits), and either call `github_pr_merge` (`method: "auto"`) for user approval when shipping immediately or surface the ready promote PR URL cleanly.
    - Remove any linked worktree (`ops worktree remove <branch>`) and delete the local work branch (`gitops-workflow`).
