@@ -220,6 +220,62 @@ describe("ops-control tools", () => {
     assert.throws(() => call("control_plugin_set", { plugin: "ops-nope", enabled: false }));
   });
 
+  it("privileged_set toggles allowPrivileged and protectedTags with typed confirmation", () => {
+    assert.throws(
+      () =>
+        call("control_privileged_set", {
+          provider: "github",
+          allowPrivileged: true,
+          confirm: "wrong",
+        }),
+      /Confirmation mismatch/,
+    );
+    assert.throws(
+      () =>
+        call("control_privileged_set", {
+          provider: "nope",
+          allowPrivileged: true,
+          confirm: "privileged:nope:enable",
+        }),
+      /No provider named/,
+    );
+
+    const single = call("control_privileged_set", {
+      provider: "github",
+      allowPrivileged: true,
+      confirm: "privileged:github:enable",
+      protectedTags: ["prod", "production", "prod"],
+    }) as {
+      updated: string[];
+      allowPrivileged: boolean;
+      protectedTags: string[];
+      privileged: Record<string, boolean>;
+    };
+    assert.deepEqual(single.updated, ["github"]);
+    assert.equal(single.allowPrivileged, true);
+    assert.deepEqual(single.protectedTags, ["prod", "production"]);
+    assert.equal(single.privileged.github, true);
+    assert.equal(config().providers.github.allowPrivileged, true);
+    assert.deepEqual(config().providers.github.scope.protectedTags, ["prod", "production"]);
+
+    const all = call("control_privileged_set", {
+      provider: "all",
+      allowPrivileged: true,
+      confirm: "privileged:all:enable",
+    }) as { updated: string[]; privileged: Record<string, boolean> };
+    assert.ok(all.updated.includes("github"));
+    assert.ok(all.updated.includes("latex"));
+    assert.ok(!all.updated.includes("control"));
+    assert.equal(config().providers.latex.allowPrivileged, true);
+
+    call("control_privileged_set", {
+      provider: "github",
+      allowPrivileged: false,
+      confirm: "privileged:github:disable",
+    });
+    assert.equal(config().providers.github.allowPrivileged, false);
+  });
+
   it("review_set changes only the review keys passed", () => {
     call("control_review_set", { lens: "docs", lensEnabled: false, minChangedLines: 5 });
     assert.deepEqual(config().review, {

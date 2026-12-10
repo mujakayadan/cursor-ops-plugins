@@ -1,5 +1,6 @@
 node_modules/
 .ci-litemcp/
+.litemcp/dispatch-*.json
 .env
 .env.*
 !templates/**/.env.example

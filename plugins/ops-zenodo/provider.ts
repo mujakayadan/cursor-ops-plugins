@@ -1,16 +1,30 @@
 import { basename } from "node:path";
 import {
+  auditPublishedMetadata,
   createDeposition,
+  discardDeposition,
+  editDeposition,
   getDeposition,
   listDepositions,
   newVersionDeposition,
   publishDeposition,
   updateDeposition,
+  updatePublishedMetadata,
   uploadZenodoFile,
   zenodoStatus,
 } from "./client.ts";
 import { absPath, checkPath } from "./lib/core/paths.ts";
-import { bool, freeform, int, obj, oneOf, PATTERNS, str, tool } from "./lib/core/schema-helpers.ts";
+import {
+  bool,
+  freeform,
+  int,
+  list,
+  obj,
+  oneOf,
+  PATTERNS,
+  str,
+  tool,
+} from "./lib/core/schema-helpers.ts";
 import type { Provider, ProviderConfig, ShellRule } from "./lib/core/types.ts";
 
 const DEPOSITION_ID = str("Numeric Zenodo deposition id.", {
@@ -83,14 +97,34 @@ const tools = [
     run: (a) => getDeposition(a.depositionId, a.sandbox),
   }),
   tool({
+    name: "zenodo_audit_metadata",
+    title: "Audit published Zenodo metadata",
+    tier: "read",
+    description:
+      "Scan all published depositions in the Zenodo account for raw unrendered LaTeX in title or description and return cleaned Unicode/HTML previews.",
+    input: obj({
+      maxPages: int("Maximum pages of 100 published depositions to scan (1 to 10).", {
+        minimum: 1,
+        maximum: 10,
+        default: 5,
+      }),
+      sandbox: SANDBOX_FLAG,
+    }),
+    run: (a) => auditPublishedMetadata(a),
+  }),
+  tool({
     name: "zenodo_deposition_create",
     title: "Create Zenodo draft deposition",
     tier: "write",
     description:
-      "Create a new draft Zenodo deposition (optionally with initial metadata) to obtain a deposition id and links.bucket URL. Requires user approval.",
+      "Create a new draft Zenodo deposition (optionally with initial metadata) to obtain a deposition id and links.bucket URL. Pass formatLatex=true to convert LaTeX in title/description to clean Unicode/HTML. Requires user approval.",
     input: obj({
       metadata: freeform(
         "Optional Zenodo metadata object (title, upload_type, description, creators, etc.).",
+      ),
+      formatLatex: bool(
+        "Convert LaTeX macros/math in title and description to clean Unicode/HTML.",
+        false,
       ),
       sandbox: SANDBOX_FLAG,
     }),
@@ -101,19 +135,23 @@ const tools = [
           : "";
       return `create draft Zenodo deposition${title} on ${targetLabel(a.sandbox)}`;
     },
-    run: (a) => createDeposition(a.metadata, a.sandbox),
+    run: (a) => createDeposition(a.metadata, a.sandbox, undefined, a.formatLatex),
   }),
   tool({
     name: "zenodo_deposition_update",
     title: "Update Zenodo deposition metadata",
     tier: "write",
     description:
-      "Replace metadata on an existing Zenodo deposition (PUT /api/deposit/depositions/{id}). Requires user approval.",
+      "Replace metadata on an existing draft or unlocked Zenodo deposition (PUT /api/deposit/depositions/{id}). Pass formatLatex=true to convert LaTeX in title/description to clean Unicode/HTML. Requires user approval.",
     input: obj(
       {
         depositionId: DEPOSITION_ID,
         metadata: freeform(
           "Full Zenodo metadata object (title, upload_type, description, creators, etc.).",
+        ),
+        formatLatex: bool(
+          "Convert LaTeX macros/math in title and description to clean Unicode/HTML.",
+          false,
         ),
         sandbox: SANDBOX_FLAG,
       },
@@ -121,7 +159,74 @@ const tools = [
     ),
     summarize: (a) =>
       `update metadata on Zenodo deposition ${a.depositionId} (${targetLabel(a.sandbox)})`,
-    run: (a) => updateDeposition(a.depositionId, a.metadata, a.sandbox),
+    run: (a) => updateDeposition(a.depositionId, a.metadata, a.sandbox, undefined, a.formatLatex),
+  }),
+  tool({
+    name: "zenodo_deposition_edit",
+    title: "Unlock published Zenodo deposition for metadata edits",
+    tier: "write",
+    description:
+      "Unlock a published Zenodo deposition for metadata-only editing (POST .../actions/edit) without minting a new DOI. Follow with zenodo_deposition_update and zenodo_deposition_publish, or zenodo_deposition_discard.",
+    input: obj(
+      {
+        depositionId: DEPOSITION_ID,
+        sandbox: SANDBOX_FLAG,
+      },
+      ["depositionId"],
+    ),
+    summarize: (a) =>
+      `unlock Zenodo deposition ${a.depositionId} for metadata edits (${targetLabel(a.sandbox)})`,
+    run: (a) => editDeposition(a.depositionId, a.sandbox),
+  }),
+  tool({
+    name: "zenodo_deposition_discard",
+    title: "Discard unlocked Zenodo metadata edits",
+    tier: "write",
+    description:
+      "Discard uncommitted metadata edits on an unlocked Zenodo deposition (POST .../actions/discard).",
+    input: obj(
+      {
+        depositionId: DEPOSITION_ID,
+        sandbox: SANDBOX_FLAG,
+      },
+      ["depositionId"],
+    ),
+    summarize: (a) =>
+      `discard uncommitted edits on Zenodo deposition ${a.depositionId} (${targetLabel(a.sandbox)})`,
+    run: (a) => discardDeposition(a.depositionId, a.sandbox),
+  }),
+  tool({
+    name: "zenodo_update_published_metadata",
+    title: "Clean and republish metadata on published Zenodo depositions",
+    tier: "write",
+    description:
+      "Atomically run edit -> PUT (with LaTeX-to-Unicode/HTML sanitization by default) -> publish on one or more published Zenodo depositions without minting new DOIs. Supports dryRun=true to preview changes first. Requires user approval.",
+    input: obj(
+      {
+        depositionIds: list(DEPOSITION_ID, "Numeric Zenodo deposition ids to update (1 to 25).", {
+          minItems: 1,
+          maxItems: 25,
+        }),
+        formatLatex: bool(
+          "Convert raw LaTeX in title and description to clean Unicode/HTML (default true).",
+          true,
+        ),
+        title: str("Optional replacement title (only valid when updating a single depositionId).", {
+          minLength: 1,
+          maxLength: 500,
+        }),
+        description: str(
+          "Optional replacement description (only valid when updating a single depositionId).",
+          { minLength: 1, maxLength: 20000 },
+        ),
+        dryRun: bool("Preview before/after metadata without modifying Zenodo.", false),
+        sandbox: SANDBOX_FLAG,
+      },
+      ["depositionIds"],
+    ),
+    summarize: (a) =>
+      `${a.dryRun ? "preview" : "update & republish"} metadata on ${a.depositionIds.length} Zenodo deposition(s) [${a.depositionIds.join(", ")}] on ${targetLabel(a.sandbox)}`,
+    run: (a) => updatePublishedMetadata(a),
   }),
   tool({
     name: "zenodo_file_upload",
@@ -211,9 +316,9 @@ const provider: Provider = {
     skill: "zenodo-archival",
   },
   instructions: {
-    read: "Read Zenodo deposition status, list depositions, and inspect depositions on zenodo.org or sandbox.zenodo.org using ZENODO_TOKEN / ZENODO_SANDBOX_TOKEN with built-in 1.5s rate-limit spacing, 429/5xx backoff, and immediate zero-retry fail-fast on WAF HTML 403 blocks.",
+    read: "Read Zenodo deposition status, list/inspect depositions, and audit published metadata for unrendered LaTeX (`zenodo_audit_metadata`) on zenodo.org or sandbox.zenodo.org using ZENODO_TOKEN / ZENODO_SANDBOX_TOKEN with built-in 1.5s rate-limit spacing, 429/5xx backoff, and immediate zero-retry fail-fast on WAF HTML 403 blocks.",
     write:
-      "Create and update draft depositions, upload artifacts (<= 50 MB, scoped to allowedRoots), create new versions, and publish Zenodo depositions (PERMANENT immutable DOI minting). Every write call requires user approval. If Zenodo's WAF returns a 403 HTML block, do not retry; fall back to .github/workflows/publish-zenodo.yml or manual upload.",
+      "Create/update draft depositions (with optional `formatLatex: true` Unicode/HTML conversion), unlock/discard metadata edits (`zenodo_deposition_edit`, `zenodo_deposition_discard`), batch-clean and republish metadata on published records (`zenodo_update_published_metadata`, no new DOI), upload artifacts (<= 50 MB, scoped to allowedRoots), create new versions, and publish Zenodo depositions (PERMANENT immutable DOI minting). Every write call requires user approval. If Zenodo's WAF returns a 403 HTML block, do not retry; fall back to .github/workflows/publish-zenodo.yml or manual upload.",
   },
   tools,
   shellRules,

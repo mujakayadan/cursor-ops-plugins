@@ -8,5 +8,7 @@
   { "name": "reports rejects unknown status", "server": "read", "tool": "control_reports", "arguments": { "status": "bogus" }, "expectError": "must be one of" },
   { "name": "report update rejects unknown id", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-99999999", "status": "triaged" }, "expectError": "Unknown report ID" },
   { "name": "report update rejects invalid disposition", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-0001", "status": "triaged", "disposition": "invalid" }, "expectError": "must be one of" },
-  { "name": "report update rejects unknown arguments", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-0001", "status": "triaged", "extra": true }, "expectError": "is not allowed" }
+  { "name": "report update rejects unknown arguments", "server": "write", "tool": "control_report_update", "arguments": { "id": "RPT-0001", "status": "triaged", "extra": true }, "expectError": "is not allowed" },
+  { "name": "privileged set rejects mismatched confirm", "server": "write", "tool": "control_privileged_set", "arguments": { "provider": "digitalocean", "allowPrivileged": true, "confirm": "wrong" }, "expectError": "Confirmation mismatch" },
+  { "name": "privileged set rejects unknown provider", "server": "write", "tool": "control_privileged_set", "arguments": { "provider": "nonexistent", "allowPrivileged": true, "confirm": "privileged:nonexistent:enable" }, "expectError": "No provider named" }
 ]

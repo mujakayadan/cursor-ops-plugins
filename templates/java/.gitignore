@@ -9,4 +9,5 @@ bin/
 .vscode/*
 !.vscode/extensions.json
 .env
+.litemcp/dispatch-*.json
 .DS_Store

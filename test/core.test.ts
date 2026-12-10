@@ -13,6 +13,12 @@ import {
   ownServerPattern,
   strictest,
 } from "../packages/core/policy.ts";
+import {
+  checkProviderIncident,
+  clearProviderStatusCache,
+  enrichTransientError,
+  isTransientProviderError,
+} from "../packages/core/provider-status.ts";
 import { findSecrets, redact, truncate } from "../packages/core/redact.ts";
 import { validate } from "../packages/core/schema.ts";
 import type { JsonSchema } from "../packages/core/schema-helpers.ts";
@@ -249,5 +255,94 @@ describe("mcp-server render and truncation", () => {
       loadConfig({ reload: true });
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("provider-status enrichment", () => {
+  it("classifies transient server/network errors and ignores validation/4xx errors", () => {
+    assert.equal(
+      isTransientProviderError("gh exited with code 1: GraphQL: Something went wrong"),
+      true,
+    );
+    assert.equal(isTransientProviderError("HTTP 503 Service Unavailable"), true);
+    assert.equal(isTransientProviderError("Error: read ECONNRESET"), true);
+    assert.equal(isTransientProviderError("HTTP 404 Not Found"), false);
+    assert.equal(isTransientProviderError("Missing required parameter repo"), false);
+  });
+
+  it("enriches transient errors with cached Statuspage incident details and stays silent when healthy or offline", async () => {
+    clearProviderStatusCache();
+    let fetchCalls = 0;
+    let clock = 10_000;
+    const mockIncidentFetch = (async () => {
+      fetchCalls += 1;
+      return new Response(
+        JSON.stringify({
+          status: { indicator: "major", description: "Partial System Outage" },
+          incidents: [
+            { name: "Incident with Git Operations", status: "investigating", impact: "major" },
+            { name: "Old resolved issue", status: "resolved", impact: "minor" },
+          ],
+          components: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const enriched = await enrichTransientError(
+      "github",
+      "gh exited with code 1: GraphQL: Something went wrong",
+      { fetchImpl: mockIncidentFetch, nowMs: () => clock },
+    );
+    assert.match(enriched, /Upstream provider incident active \(GitHub: major/);
+    assert.match(enriched, /Incident with Git Operations/);
+    assert.match(enriched, /githubstatus\.com/);
+    assert.equal(fetchCalls, 1);
+
+    // Cached within 60s TTL.
+    const cached = await checkProviderIncident("github", {
+      fetchImpl: mockIncidentFetch,
+      nowMs: () => clock + 30_000,
+    });
+    assert.ok(cached?.includes("Incident with Git Operations"));
+    assert.equal(fetchCalls, 1);
+
+    // Healthy status returns null and leaves error untouched.
+    clock += 70_000;
+    const mockHealthyFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          status: { indicator: "none", description: "All Systems Operational" },
+          incidents: [],
+          components: [{ name: "API Requests", status: "operational" }],
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const unchanged = await enrichTransientError("github", "HTTP 502 Bad Gateway", {
+      fetchImpl: mockHealthyFetch,
+      nowMs: () => clock,
+    });
+    assert.equal(unchanged, "HTTP 502 Bad Gateway");
+
+    // Non-transient error skips status lookup completely.
+    let nonTransientCalls = 0;
+    const nonTransient = await enrichTransientError("github", "HTTP 404 Not Found", {
+      fetchImpl: (async () => {
+        nonTransientCalls += 1;
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof fetch,
+      bypassCache: true,
+    });
+    assert.equal(nonTransient, "HTTP 404 Not Found");
+    assert.equal(nonTransientCalls, 0);
+
+    // Offline/network failure fails silently.
+    const offline = await checkProviderIncident("vercel", {
+      fetchImpl: (async () => {
+        throw new Error("network down");
+      }) as unknown as typeof fetch,
+      bypassCache: true,
+    });
+    assert.equal(offline, null);
   });
 });

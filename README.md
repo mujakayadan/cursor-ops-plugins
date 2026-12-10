@@ -408,6 +408,7 @@ Run `pnpm run templates:test` before pushing template changes to render every pr
 | `ops doctor [--dir <compiled-dir>] [--json]` | Checks Node `>= 24`, `litemcp`, `OPS_MCP_TOKEN`, read hub `/health`, optional compiled bundle, config, and sign-in per tier |
 | `ops serve [--background\|--stop\|--restart]` | Starts, checks, or stops `litemcp serve --config <suite> --token-env OPS_MCP_TOKEN --token-file ~/.ops/serve.token` |
 | `ops worktree add\|list\|remove ...` | Manages linked worktrees under `$OPS_WORKTREE_ROOT` (or OS temp directory) |
+| `ops wait pr\|vercel\|do\|event\|publish ...` | Event-driven waiters (`ops github pr-wait`, `ops vercel deploy-wait`, `ops do deploy-wait`, and local hub `/events` waiters) for one-shot background wakeup instead of polling timers |
 | `ops reports [--status ...] [--type ...] [--component <name>] [--limit <n>] [--json]` | Lists local suite feedback reports from `~/.ops/feedback/reports.json` |
 | `ops fs status\|refresh [--semantic] [--limit <n>]` | Inspects or incrementally refreshes the `ops-fs` SQLite index and logs runs to `~/.ops/fs/refresh.log` |
 | `ops install [--to <harness>] [--out <dir>] [--no-user-env]` / `ops uninstall` | Sets up `~/.ops/`, `ops` launcher, `serve.token`, `OPS_MCP_TOKEN`, and compiles target harness bundles |

@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
+import { cleanLatexText, hasRawLatex, sanitizeZenodoMetadata } from "./format.ts";
 import { opsHome } from "./lib/core/config.ts";
 import { checkPath, isWithinRoot } from "./lib/core/paths.ts";
 import { redact } from "./lib/core/redact.ts";
@@ -247,8 +248,14 @@ export interface ZenodoClient {
   status(): ZenodoTokenResolution;
   listDepositions(args?: Omit<ListDepositionsArgs, "sandbox">): Promise<unknown>;
   getDeposition(depositionId: string): Promise<unknown>;
-  createDeposition(metadata?: Record<string, unknown>): Promise<unknown>;
-  updateDeposition(depositionId: string, metadata: Record<string, unknown>): Promise<unknown>;
+  createDeposition(metadata?: Record<string, unknown>, formatLatex?: boolean): Promise<unknown>;
+  updateDeposition(
+    depositionId: string,
+    metadata: Record<string, unknown>,
+    formatLatex?: boolean,
+  ): Promise<unknown>;
+  editDeposition(depositionId: string): Promise<unknown>;
+  discardDeposition(depositionId: string): Promise<unknown>;
   uploadFile(args: Omit<UploadZenodoFileArgs, "sandbox">): Promise<unknown>;
   publishDeposition(depositionId: string): Promise<unknown>;
   newVersionDeposition(depositionId: string): Promise<unknown>;
@@ -431,17 +438,34 @@ export function createZenodoClient(options: ZenodoClientOptions = {}): ZenodoCli
       return client.request(`/api/deposit/depositions/${id}`);
     },
 
-    createDeposition: async (metadata) =>
-      client.request("/api/deposit/depositions", {
+    createDeposition: async (metadata, formatLatex = false) => {
+      const clean = metadata && formatLatex ? sanitizeZenodoMetadata(metadata) : metadata;
+      return client.request("/api/deposit/depositions", {
         method: "POST",
-        body: metadata ? { metadata } : {},
-      }),
+        body: clean ? { metadata: clean } : {},
+      });
+    },
 
-    updateDeposition: async (depositionId, metadata) => {
+    updateDeposition: async (depositionId, metadata, formatLatex = false) => {
       const id = assertDepositionId(depositionId);
+      const clean = formatLatex ? sanitizeZenodoMetadata(metadata) : metadata;
       return client.request(`/api/deposit/depositions/${id}`, {
         method: "PUT",
-        body: { metadata },
+        body: { metadata: clean },
+      });
+    },
+
+    editDeposition: async (depositionId) => {
+      const id = assertDepositionId(depositionId);
+      return client.request(`/api/deposit/depositions/${id}/actions/edit`, {
+        method: "POST",
+      });
+    },
+
+    discardDeposition: async (depositionId) => {
+      const id = assertDepositionId(depositionId);
+      return client.request(`/api/deposit/depositions/${id}/actions/discard`, {
+        method: "POST",
       });
     },
 
@@ -558,8 +582,9 @@ export function createDeposition(
   metadata?: Record<string, unknown>,
   sandbox = false,
   options: ZenodoClientOptions = {},
+  formatLatex = false,
 ): Promise<unknown> {
-  return getClient({ ...options, sandbox }).createDeposition(metadata);
+  return getClient({ ...options, sandbox }).createDeposition(metadata, formatLatex);
 }
 
 export function updateDeposition(
@@ -567,8 +592,200 @@ export function updateDeposition(
   metadata: Record<string, unknown>,
   sandbox = false,
   options: ZenodoClientOptions = {},
+  formatLatex = false,
 ): Promise<unknown> {
-  return getClient({ ...options, sandbox }).updateDeposition(depositionId, metadata);
+  return getClient({ ...options, sandbox }).updateDeposition(depositionId, metadata, formatLatex);
+}
+
+export function editDeposition(
+  depositionId: string,
+  sandbox = false,
+  options: ZenodoClientOptions = {},
+): Promise<unknown> {
+  return getClient({ ...options, sandbox }).editDeposition(depositionId);
+}
+
+export function discardDeposition(
+  depositionId: string,
+  sandbox = false,
+  options: ZenodoClientOptions = {},
+): Promise<unknown> {
+  return getClient({ ...options, sandbox }).discardDeposition(depositionId);
+}
+
+export interface AuditedDeposition {
+  id: string;
+  doi: string | null;
+  title: string;
+  issues: string[];
+  proposedTitle: string;
+  proposedDescription: string;
+}
+
+/** Scan published depositions in the account for raw LaTeX in title or description. */
+export async function auditPublishedMetadata(
+  args: { maxPages?: number | undefined; sandbox?: boolean | undefined } = {},
+  options: ZenodoClientOptions = {},
+): Promise<{
+  target: ZenodoTarget;
+  totalScanned: number;
+  flaggedCount: number;
+  flagged: AuditedDeposition[];
+}> {
+  const sandbox = args.sandbox ?? options.sandbox ?? false;
+  const maxPages = Math.max(1, Math.min(10, args.maxPages ?? 5));
+  const client = getClient({ ...options, sandbox });
+
+  let totalScanned = 0;
+  const flagged: AuditedDeposition[] = [];
+
+  for (let page = 1; page <= maxPages; page += 1) {
+    const raw = await client.listDepositions({ status: "published", page, size: 100 });
+    const rows = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+    if (rows.length === 0) break;
+
+    for (const row of rows) {
+      totalScanned += 1;
+      const meta =
+        typeof row.metadata === "object" && row.metadata !== null
+          ? (row.metadata as Record<string, unknown>)
+          : {};
+      const title = typeof meta.title === "string" ? meta.title : String(row.title ?? "");
+      const description = typeof meta.description === "string" ? meta.description : "";
+
+      const issues: string[] = [];
+      if (hasRawLatex(title)) issues.push("title contains raw LaTeX");
+      if (hasRawLatex(description)) issues.push("description contains raw LaTeX");
+      if (issues.length === 0) continue;
+
+      flagged.push({
+        id: String(row.id ?? ""),
+        doi: typeof row.doi === "string" ? row.doi : null,
+        title,
+        issues,
+        proposedTitle: cleanLatexText(title, { html: false }).replace(/\n+/g, " "),
+        proposedDescription: cleanLatexText(description, { html: true }),
+      });
+    }
+
+    if (rows.length < 100) break;
+  }
+
+  return {
+    target: sandbox ? "sandbox" : "production",
+    totalScanned,
+    flaggedCount: flagged.length,
+    flagged,
+  };
+}
+
+export interface UpdatePublishedMetadataArgs {
+  depositionIds: string[];
+  formatLatex?: boolean | undefined;
+  title?: string | undefined;
+  description?: string | undefined;
+  dryRun?: boolean | undefined;
+  sandbox?: boolean | undefined;
+}
+
+export interface UpdatePublishedMetadataResult {
+  id: string;
+  doi: string | null;
+  status: "updated" | "unchanged" | "dry_run";
+  title: string;
+  before?: { title: string; description: string };
+  after?: { title: string; description: string };
+}
+
+/**
+ * Perform a metadata-only update (edit -> PUT -> publish, no new DOI) on one or more
+ * published Zenodo depositions with built-in LaTeX sanitization and rate-limiting.
+ */
+export async function updatePublishedMetadata(
+  args: UpdatePublishedMetadataArgs,
+  options: ZenodoClientOptions = {},
+): Promise<{
+  target: ZenodoTarget;
+  dryRun: boolean;
+  results: UpdatePublishedMetadataResult[];
+}> {
+  if (args.depositionIds.length === 0) {
+    throw new ToolError("depositionIds must contain at least one numeric deposition id");
+  }
+  if (args.depositionIds.length > 25) {
+    throw new ToolError("depositionIds supports at most 25 depositions per call");
+  }
+  if (
+    args.depositionIds.length > 1 &&
+    (args.title !== undefined || args.description !== undefined)
+  ) {
+    throw new ToolError("title/description overrides can only be passed for a single depositionId");
+  }
+
+  const sandbox = args.sandbox ?? options.sandbox ?? false;
+  const formatLatex = args.formatLatex ?? true;
+  const dryRun = args.dryRun ?? false;
+  const client = getClient({ ...options, sandbox });
+  const results: UpdatePublishedMetadataResult[] = [];
+
+  for (const rawId of args.depositionIds) {
+    const id = assertDepositionId(rawId);
+    const dep = (await client.getDeposition(id)) as Record<string, unknown>;
+    const currentMeta =
+      typeof dep.metadata === "object" && dep.metadata !== null
+        ? ({ ...(dep.metadata as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
+    const prevTitle = typeof currentMeta.title === "string" ? currentMeta.title : "";
+    const prevDesc = typeof currentMeta.description === "string" ? currentMeta.description : "";
+
+    let nextMeta: Record<string, unknown> = {
+      ...currentMeta,
+      ...(args.title !== undefined ? { title: args.title } : {}),
+      ...(args.description !== undefined ? { description: args.description } : {}),
+    };
+    if (formatLatex) {
+      nextMeta = sanitizeZenodoMetadata(nextMeta);
+    }
+    const nextTitle = typeof nextMeta.title === "string" ? nextMeta.title : "";
+    const nextDesc = typeof nextMeta.description === "string" ? nextMeta.description : "";
+    const doi = typeof dep.doi === "string" ? dep.doi : null;
+
+    if (nextTitle === prevTitle && nextDesc === prevDesc) {
+      results.push({ id, doi, status: "unchanged", title: prevTitle });
+      continue;
+    }
+
+    if (dryRun) {
+      results.push({
+        id,
+        doi,
+        status: "dry_run",
+        title: nextTitle,
+        before: { title: prevTitle, description: prevDesc },
+        after: { title: nextTitle, description: nextDesc },
+      });
+      continue;
+    }
+
+    // Published records must be unlocked via /actions/edit before PUT, then re-published.
+    if (dep.submitted === true && dep.state !== "inprogress") {
+      await client.editDeposition(id);
+    }
+    await client.updateDeposition(id, nextMeta, false);
+    const published = (await client.publishDeposition(id)) as Record<string, unknown>;
+    results.push({
+      id,
+      doi: typeof published?.doi === "string" ? published.doi : doi,
+      status: "updated",
+      title: nextTitle,
+    });
+  }
+
+  return {
+    target: sandbox ? "sandbox" : "production",
+    dryRun,
+    results,
+  };
 }
 
 export function uploadZenodoFile(

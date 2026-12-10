@@ -1138,6 +1138,78 @@ describe("github PR edit, default branch, and merged branch delete", () => {
       promotePrError: "pull request creation blocked",
     });
   });
+
+  it("enables and disables github_pr_auto_merge under GitOps rules and explains missing repo auto-merge", async () => {
+    const tool = github.tools.find((t) => t.name === "github_pr_auto_merge");
+    const run = tool?.run;
+    assert.ok(run);
+
+    const calls: string[][] = [];
+    const cli = (async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          baseRefName: "dev",
+          headRefName: "alice/feat/waiter",
+          headRefOid: "deadbeef",
+          isDraft: false,
+          state: "OPEN",
+          reviewDecision: "",
+        };
+      }
+      if (args[0] === "pr" && args[1] === "merge") {
+        return "Auto-merge updated";
+      }
+      throw new Error(`Unexpected cli call: ${args.join(" ")}`);
+    }) as unknown as Cli;
+
+    const enabled = await run(
+      { repo: "acme/app", number: 15, method: "auto", deleteBranch: true, disable: false },
+      { cli } as unknown as ToolContext,
+    );
+    assert.deepEqual(enabled, {
+      enabled: true,
+      repo: "acme/app",
+      number: 15,
+      method: "squash",
+      output: "Auto-merge updated",
+    });
+    assert.ok(calls.some((c) => c.includes("--auto") && c.includes("--squash")));
+
+    const disabled = await run(
+      { repo: "acme/app", number: 15, method: "auto", deleteBranch: true, disable: true },
+      { cli } as unknown as ToolContext,
+    );
+    assert.deepEqual(disabled, {
+      disabled: true,
+      repo: "acme/app",
+      number: 15,
+      output: "Auto-merge updated",
+    });
+    assert.ok(calls.some((c) => c.includes("--disable-auto")));
+
+    const deniedCli = (async (args: string[]) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        return {
+          baseRefName: "dev",
+          headRefName: "alice/feat/waiter",
+          headRefOid: "deadbeef",
+          isDraft: false,
+          state: "OPEN",
+          reviewDecision: "",
+        };
+      }
+      throw new Error("Pull request Auto merge is not allowed for this repository");
+    }) as unknown as Cli;
+    await assert.rejects(
+      async () =>
+        await run(
+          { repo: "acme/app", number: 15, method: "auto", deleteBranch: true, disable: false },
+          { cli: deniedCli } as unknown as ToolContext,
+        ),
+      /ops github pr-wait acme\/app#15/,
+    );
+  });
 });
 
 describe("ops-github shellRules", () => {
