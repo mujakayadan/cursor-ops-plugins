@@ -14,5 +14,8 @@
     "sqlite",
     "fts5"
   ],
-  "category": "developer-tools"
+  "category": "developer-tools",
+  "dependencies": {
+    "ops-core": "^1.13.0"
+  }
 }

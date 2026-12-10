@@ -26,7 +26,8 @@
     "smoke:compile": "node scripts/smoke-compile.ts",
     "new-plugin": "node scripts/new-plugin.ts",
     "templates:render": "node scripts/test-templates.ts --render-only",
-    "templates:test": "node scripts/test-templates.ts"
+    "templates:test": "node scripts/test-templates.ts",
+    "registry:index": "node scripts/build-registry-index.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
