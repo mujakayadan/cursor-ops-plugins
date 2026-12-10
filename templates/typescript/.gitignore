@@ -7,6 +7,7 @@ next-env.d.ts
 *.tsbuildinfo
 .env
 .env*.local
+.litemcp/dispatch-*.json
 .vercel/
 npm-debug.log*
 pnpm-debug.log*
