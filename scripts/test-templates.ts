@@ -71,6 +71,7 @@ const CASES: Case[] = [
       "LICENSE",
       "AGENTS.md",
       "CLAUDE.md",
+      "litemcp.hooks.json",
       ".claude/skills/verify/SKILL.md",
       ".cursor/rules/python.mdc",
       ".claude/rules/python.md",
@@ -135,6 +136,7 @@ const CASES: Case[] = [
       "AGENTS.md": {
         "### Clean code, current state only": true,
         "### Docs match the code": true,
+        "litemcp.hooks.json": true,
         "Prefer additive changes to the published contract": true,
         "{%": false,
       },
@@ -183,6 +185,7 @@ const CASES: Case[] = [
       "package.json",
       "tsconfig.json",
       "biome.json",
+      "litemcp.hooks.json",
       "next.config.ts",
       "app/page.tsx",
       "app/layout.tsx",
@@ -211,6 +214,7 @@ const CASES: Case[] = [
     present: [
       "build.gradle.kts",
       "settings.gradle.kts",
+      "litemcp.hooks.json",
       "gradle/libs.versions.toml",
       "gradlew",
       "gradlew.bat",
