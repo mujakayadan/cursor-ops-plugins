@@ -24,8 +24,16 @@ Check readiness without exposing secrets via `zenodo_status` (`{ ready, target, 
 1. **Verify token:** call `zenodo_status` (pass `sandbox: true` to test on `sandbox.zenodo.org` first).
 2. **Create or locate draft:** call `zenodo_deposition_list` / `zenodo_deposition_get` or create a new draft with `zenodo_deposition_create` (or `zenodo_deposition_newversion` for a new version of a published record).
 3. **Upload files:** pass `links.bucket` from the deposition response as `bucketUrl` and an absolute `filePath` (<= 50 MB, within `providers.zenodo.scope.allowedRoots` if configured, never under `~/.ops/`) to `zenodo_file_upload`.
-4. **Update metadata:** call `zenodo_deposition_update` with the complete `metadata` object (`title`, `upload_type`, `description`, `creators`, `keywords`, etc.).
+4. **Update metadata:** call `zenodo_deposition_update` with the complete `metadata` object (`title`, `upload_type`, `description`, `creators`, `keywords`, etc.). Pass `formatLatex: true` whenever source text comes from LaTeX so Zenodo renders clean Unicode/HTML instead of raw ASCII macros.
 5. **Publish (irreversible):** call `zenodo_deposition_publish` only after confirming the target (`production` vs `sandbox`), files, and metadata with the user. Publishing mints a permanent, immutable public DOI and locks uploaded files.
+
+## Metadata-only cleanup across published records
+
+Prefer `ops-zenodo` MCP tools over repo-local shell/PowerShell scripts so every published record in the account stays consistent:
+
+1. **Audit all published depositions:** call `zenodo_audit_metadata` (read tier) to find any published record whose `title` or `description` still contains raw LaTeX, along with cleaned Unicode/HTML previews.
+2. **Dry-run or apply updates:** call `zenodo_update_published_metadata` with the flagged `depositionIds` (`dryRun: true` to inspect diffs, then `dryRun: false` after user approval). It runs `edit -> PUT (sanitized) -> publish` with built-in 1,500 ms rate-limiting and without minting new DOIs.
+3. For manual step-by-step metadata edits on a published record, use `zenodo_deposition_edit` -> `zenodo_deposition_update` -> `zenodo_deposition_publish` (or `zenodo_deposition_discard` to cancel).
 
 ## Rate limits and WAF 403 handling
 

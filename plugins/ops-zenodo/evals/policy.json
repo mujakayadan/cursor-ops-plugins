@@ -159,5 +159,53 @@
     "expect": {
       "decision": "allow"
     }
+  },
+  {
+    "name": "audit metadata read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_audit_metadata",
+      "toolInput": "{}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
+  },
+  {
+    "name": "deposition edit asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_deposition_edit",
+      "toolInput": "{\"depositionId\":\"123456\"}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "update published metadata asks",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-write",
+      "mcpTool": "zenodo_update_published_metadata",
+      "toolInput": "{\"depositionIds\":[\"123456\"]}"
+    },
+    "expect": {
+      "decision": "ask"
+    }
+  },
+  {
+    "name": "update published metadata denied on read server",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-zenodo-read",
+      "mcpTool": "zenodo_update_published_metadata",
+      "toolInput": "{\"depositionIds\":[\"123456\"]}"
+    },
+    "expect": {
+      "decision": "deny"
+    }
   }
 ]

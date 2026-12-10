@@ -101,5 +101,19 @@
     "tool": "zenodo_deposition_newversion",
     "arguments": { "depositionId": "not-numeric" },
     "expectError": "Invalid arguments"
+  },
+  {
+    "name": "deposition edit rejects malformed depositionId",
+    "server": "write",
+    "tool": "zenodo_deposition_edit",
+    "arguments": { "depositionId": "bad-id" },
+    "expectError": "Invalid arguments"
+  },
+  {
+    "name": "update published metadata rejects empty depositionIds",
+    "server": "write",
+    "tool": "zenodo_update_published_metadata",
+    "arguments": { "depositionIds": [] },
+    "expectError": "at least 1"
   }
 ]
