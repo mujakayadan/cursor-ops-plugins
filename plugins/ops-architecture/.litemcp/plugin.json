@@ -14,5 +14,10 @@
     "planning",
     "documentation"
   ],
-  "category": "developer-tools"
+  "category": "developer-tools",
+  "dependencies": {
+    "ops-core": "^1.13.0",
+    "ops-mermaid": "^1.13.0",
+    "ops-oss": "^1.13.0"
+  }
 }

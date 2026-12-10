@@ -14,5 +14,8 @@
     "calendar",
     "teams"
   ],
-  "category": "productivity"
+  "category": "productivity",
+  "dependencies": {
+    "ops-core": "^1.13.0"
+  }
 }

@@ -6,5 +6,10 @@
   "author": {
     "name": "Muja Kayadan"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "ops-core": "^1.13.0",
+    "ops-architecture": "^1.13.0",
+    "ops-github": "^1.13.0"
+  }
 }
