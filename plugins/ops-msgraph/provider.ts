@@ -26,12 +26,17 @@ import {
   list,
   obj,
   oneOf,
+  PATTERNS,
   pick,
   str,
   ToolError,
   tool,
 } from "./lib/core/schema-helpers.ts";
 import type { JsonObject, Provider, ProviderConfig, ToolContext } from "./lib/core/types.ts";
+import {
+  extractVerificationFromMessage,
+  matchesSenderDomain,
+} from "./lib/core/verification-mail.ts";
 
 export {
   ATTACHMENT_CHUNK_BYTES,
@@ -496,6 +501,99 @@ const tools = [
         ctx,
       );
       return { ...compactMessage(m), bcc: whoAll(m.bccRecipients), body: m.body?.content };
+    },
+  }),
+  tool({
+    name: "msgraph_mail_wait_verification",
+    title: "Wait for verification email in Outlook",
+    tier: "read",
+    description:
+      "Wait up to timeoutSeconds (5-50) for a recent verification email from `fromDomain` and return ONLY extracted OTP codes and same-domain HTTPS verification links (stripping untrusted email prose).",
+    input: obj(
+      {
+        fromDomain: str("Expected sender domain (e.g. starfieldlabs.ai).", {
+          pattern: PATTERNS.hostname,
+        }),
+        timeoutSeconds: int("Maximum seconds to wait (5 to 50).", {
+          minimum: 5,
+          maximum: 50,
+          default: 30,
+        }),
+        sinceMinutes: int("Only consider messages received within the last N minutes.", {
+          minimum: 1,
+          maximum: 60,
+          default: 10,
+        }),
+      },
+      ["fromDomain"],
+    ),
+    run: async (a, ctx) => {
+      const deadline = Date.now() + a.timeoutSeconds * 1000;
+      const cutoffIso = new Date(Date.now() - a.sinceMinutes * 60_000).toISOString();
+      const checkedIds = new Set<string>();
+
+      while (true) {
+        const page = await graph<Page<Message>>(
+          {
+            path: "/me/mailFolders/inbox/messages",
+            query: {
+              $top: 10,
+              $select: MESSAGE_FIELDS,
+              $filter: `receivedDateTime ge ${cutoffIso}`,
+              $orderby: "receivedDateTime desc",
+            },
+          },
+          ctx,
+        );
+
+        for (const msg of page.value ?? []) {
+          const id = msg.id ?? "";
+          if (!id || checkedIds.has(id)) continue;
+          const fromStr = who(msg.from) ?? "";
+          if (!matchesSenderDomain(fromStr, a.fromDomain)) continue;
+          checkedIds.add(id);
+
+          const full = await graph<Message>(
+            {
+              path: `/me/messages/${seg(id)}`,
+              query: { $select: `${MESSAGE_FIELDS},body` },
+              headers: { Prefer: 'outlook.body-content-type="text"' },
+            },
+            ctx,
+          );
+          const body = full.body?.content ?? full.bodyPreview ?? "";
+          const extracted = extractVerificationFromMessage({
+            from: who(full.from) ?? fromStr,
+            subject: full.subject ?? "",
+            body,
+            expectedDomain: a.fromDomain,
+            receivedAt: full.receivedDateTime,
+          });
+          if (extracted.matched) {
+            return {
+              found: true,
+              fromDomain: a.fromDomain,
+              messageId: id,
+              from: extracted.from,
+              subject: extracted.subject,
+              receivedAt: extracted.receivedAt,
+              codes: extracted.codes,
+              links: extracted.links,
+            };
+          }
+        }
+
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          return {
+            found: false,
+            fromDomain: a.fromDomain,
+            checked: checkedIds.size,
+            hint: `No verification email from ${a.fromDomain} arrived within ${a.timeoutSeconds}s; call msgraph_mail_wait_verification again or check Junk Email.`,
+          };
+        }
+        await new Promise((r) => setTimeout(r, Math.min(5_000, remaining)));
+      }
     },
   }),
   tool({
