@@ -1,0 +1,755 @@
+{
+  "version": 1,
+  "name": "tickit",
+  "generatedAt": "2026-12-10T23:44:43.048Z",
+  "packages": {
+    "ops-architecture": [
+      {
+        "name": "ops-architecture",
+        "version": "1.13.0",
+        "description": "Enterprise architecture and delivery plans for new projects: interview, ARCHITECTURE.md with C4, use-case, sequence and data diagrams, platform diagrams with official AWS/Azure/GCP/Kubernetes icons, ADRs, a runbook, and a traceable TODO.md synced to GitHub issues.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-architecture"
+        },
+        "integrity": "sha256-9d6e2eed114d6c07fddf5f7434b174945088da929d8b5612da9ad402c493901a",
+        "dependencies": {
+          "ops-core": "^1.13.0",
+          "ops-mermaid": "^1.13.0",
+          "ops-oss": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-architecture-read", "ops-architecture-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-architecture-read", "ops-architecture-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["architecture-blueprint", "platform-diagrams"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-aws": [
+      {
+        "name": "ops-aws",
+        "version": "1.13.0",
+        "description": "AWS operations (EC2, ECS, Lambda, CloudWatch, CloudFormation, cost) with separate read and write MCP servers and aws CLI guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-aws"
+        },
+        "integrity": "sha256-05dacea73d9ad7f1d6119dbad6e9000385fbf9269f8d8c7712bbfd5c43aa847a",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-aws-read", "ops-aws-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-aws-read", "ops-aws-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["aws-cfn-change", "aws-cost-review", "aws-incident-triage"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-bitwarden": [
+      {
+        "name": "ops-bitwarden",
+        "version": "1.13.0",
+        "description": "Bitwarden vault operations with metadata-only read tools, blind secret broker writes, and bw shell guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-bitwarden"
+        },
+        "integrity": "sha256-195fc4d2b278ed3b9970767868c310a0f5b93b6bf0325c5b9f220e899740e55b",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-bitwarden-read", "ops-bitwarden-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-bitwarden-read", "ops-bitwarden-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["bitwarden-setup", "bitwarden-vault-ops"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-control": [
+      {
+        "name": "ops-control",
+        "version": "1.13.0",
+        "description": "Control plane for the ops plugin suite: install and plugin status, audit log and review activity queries, and approval-gated review settings and plugin toggles.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-control"
+        },
+        "integrity": "sha256-8f072ee5a0c634d651500dae59ae04b83f9c73fd505082f72cd7a4570329a2c2",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-control-read", "ops-control-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-control-read", "ops-control-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["suite-control", "suite-maintainer"],
+          "rules": [],
+          "agents": ["suite-maintainer"]
+        }
+      }
+    ],
+    "ops-core": [
+      {
+        "name": "ops-core",
+        "version": "1.13.0",
+        "description": "Enterprise guardrails for agent operations: secret-blocking, shell and third-party MCP risk policy, audit logging, change-management and workspace-sessions skills.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-core"
+        },
+        "integrity": "sha256-234864291f53bd31ce298a65f582f8938fe732ad2a9adcfb80078e01974e1d63",
+        "permissions": {
+          "mcpTiers": [],
+          "hookEvents": [
+            "afterMcp",
+            "afterShell",
+            "beforeMcp",
+            "beforePrompt",
+            "beforeShell",
+            "sessionStart"
+          ],
+          "mcpServers": [],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": [],
+          "hookEvents": [
+            "afterMcp",
+            "afterShell",
+            "beforeMcp",
+            "beforePrompt",
+            "beforeShell",
+            "sessionStart"
+          ],
+          "skills": [
+            "ops-change-management",
+            "ops-incident-triage",
+            "ops-onboarding",
+            "workspace-sessions"
+          ],
+          "rules": ["ops-operating-model"],
+          "agents": ["ops-investigator"]
+        }
+      }
+    ],
+    "ops-digitalocean": [
+      {
+        "name": "ops-digitalocean",
+        "version": "1.13.0",
+        "description": "DigitalOcean operations via REST API v2 (regular and GPU droplets, sizes, regions, images, SSH keys, App Platform, databases, DOKS, DNS) with separate read and write MCP servers and guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-digitalocean"
+        },
+        "integrity": "sha256-1f26d7bad1497f0ccb4d16babd7590c25e869beac48953d8e7d8026b00baab94",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-digitalocean-read", "ops-digitalocean-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-digitalocean-read", "ops-digitalocean-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["digitalocean-app-platform-ops", "digitalocean-dns-change"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-docs": [
+      {
+        "name": "ops-docs",
+        "version": "1.13.0",
+        "description": "Keeps documentation in step with the code and authors README.md files from a tunable standard: flags docs that still mention removed identifiers, broken links and missing paths on each edit, reviews changed docs, and guides README creation.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-docs"
+        },
+        "integrity": "sha256-9ec94e4d9e3fc4e0c55d2200216bfb5a9f7e81d244b359c9c680d47e4843b456",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "mcpServers": [],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "skills": ["docs-review", "readme-authoring"],
+          "rules": ["docs-current"],
+          "agents": ["docs-reviewer"]
+        }
+      }
+    ],
+    "ops-fs": [
+      {
+        "name": "ops-fs",
+        "version": "1.13.0",
+        "description": "Read-only local filesystem tree index in SQLite + FTS5 under ~/.ops/fs/index.sqlite with three-state folder labels (root, project, skip/noise), incremental mtime/size scanning, lazy metadata enrichment, and strict secret-safety.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-fs"
+        },
+        "integrity": "sha256-7aaee98b0ba2e907625bd9ef1888f6f1e79842ebf91421d673a19144bb1608cd",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-fs-read"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-fs-read"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["fs"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-github": [
+      {
+        "name": "ops-github",
+        "version": "1.13.0",
+        "description": "GitHub operations with separate read and write MCP servers, PR/CI skills, and gh CLI guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-github"
+        },
+        "integrity": "sha256-a81ae172de2ca9b3fb504ad4809094c9443a79e729a3eaad98284952b6273ba6",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-github-read", "ops-github-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-github-read", "ops-github-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["github-ci-triage", "github-pr-delivery", "gitops-workflow"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-google": [
+      {
+        "name": "ops-google",
+        "version": "1.13.0",
+        "description": "Google operations with separate read and write MCP servers and gog guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-google"
+        },
+        "integrity": "sha256-c43a33f47004343c998b838172c4187fc600f68017cf4d18e30ab2dfc0fd3ce4",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-google-read", "ops-google-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-google-read", "ops-google-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["google-assistant", "google-setup"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-inhouse": [
+      {
+        "name": "ops-inhouse",
+        "version": "1.13.0",
+        "description": "Inhouse legal AI over HTTPS: account, threads, messages, document library and evidence upload. Uses INHOUSE_ACCESS_TOKEN; endpoints are not a published partner API.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-inhouse"
+        },
+        "integrity": "sha256-32b3e7d8eddde4675281cf077aaf0ea43ac1987761cdabac377808a6f424067b",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-inhouse-read", "ops-inhouse-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-inhouse-read", "ops-inhouse-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["inhouse-orchestrate", "inhouse-setup"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-latex": [
+      {
+        "name": "ops-latex",
+        "version": "1.13.0",
+        "description": "Author LaTeX documents and TikZ diagrams: safe compiles (no shell escape) with PNG previews and parsed errors, PDF/SVG/PNG export, and guidance for complicated figures such as deep-learning architectures and detailed block diagrams.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-latex"
+        },
+        "integrity": "sha256-4fbd99588df90d79dac7cbe70f35c56753a3336a625a894bc4fc64247430b9ba",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-latex-read", "ops-latex-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-latex-read", "ops-latex-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["latex-diagrams", "latex-documents"],
+          "rules": ["diagram-routing"],
+          "agents": []
+        }
+      }
+    ],
+    "ops-memory": [
+      {
+        "name": "ops-memory",
+        "version": "1.13.0",
+        "description": "Local knowledge graph shared across workspaces: entities, observations and relations about the user, projects, decisions, conventions and vetted open-source projects, with approval-gated writes and credential rejection.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-memory"
+        },
+        "integrity": "sha256-fc9c551ae1bb56f23fd9d60f6fac637aadee6cba2af83b836d0df072a8d9f072",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforePrompt", "sessionStart", "stop"],
+          "mcpServers": ["ops-memory-read", "ops-memory-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-memory-read", "ops-memory-write"],
+          "hookEvents": ["beforeMcp", "beforePrompt", "sessionStart", "stop"],
+          "skills": ["memory"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-mermaid": [
+      {
+        "name": "ops-mermaid",
+        "version": "1.13.0",
+        "description": "Author Mermaid diagrams (flowcharts, sequence, state, class, ER, Gantt, mind maps): validate and preview to PNG, render to SVG/PNG/PDF, and route complicated diagrams to LaTeX/TikZ.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-mermaid"
+        },
+        "integrity": "sha256-9617d80c4c19bb4481fb4781ab7a3f7d214c899e0e44b90738fff91870eff89f",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-mermaid-read", "ops-mermaid-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-mermaid-read", "ops-mermaid-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["mermaid-diagrams"],
+          "rules": ["diagram-routing"],
+          "agents": []
+        }
+      }
+    ],
+    "ops-models": [
+      {
+        "name": "ops-models",
+        "version": "1.13.0",
+        "description": "Chooses the Cursor model and effort per task from the signed-in plan and remaining included usage. Included Cursor models are the default; third-party models spend prepaid credit and are used only when the account lists them.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-models"
+        },
+        "integrity": "sha256-72bfb8b22da55bd7252008d285b41279bb2a1bf20cf68c774621d0e0b59dfaa9",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-models-read"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-models-read"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["model-routing"],
+          "rules": ["model-routing"],
+          "agents": []
+        }
+      }
+    ],
+    "ops-msgraph": [
+      {
+        "name": "ops-msgraph",
+        "version": "1.13.0",
+        "description": "Outlook mail, calendar and Microsoft Teams via Microsoft Graph REST API v1.0, with separate read and write MCP servers and recipient-domain guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-msgraph"
+        },
+        "integrity": "sha256-2903542b7678418a9586ae7be134ab133f6634ac81f2df4b51ea514b4e95d452",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-msgraph-read", "ops-msgraph-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-msgraph-read", "ops-msgraph-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["m365-assistant", "msgraph-setup"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-oss": [
+      {
+        "name": "ops-oss",
+        "version": "1.13.0",
+        "description": "Open-source research for new projects: find exemplar projects and reusable components, and vet them from public data (deps.dev, OSV, OpenSSF Scorecard) for license, maintenance, provenance, advisories and vulnerable dependencies.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-oss"
+        },
+        "integrity": "sha256-4d2cf4e1db780fc895d49099b947d0a64e1e53fd581d6ec0d4874bc6ce02a9c5",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-oss-read"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-oss-read"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["oss-research"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-performance": [
+      {
+        "name": "ops-performance",
+        "version": "1.13.0",
+        "description": "Reviews every agent turn that changes code for performance: static hints on each edit, then an automatic follow-up review of complexity, N+1 and unbounded queries, blocking I/O, caching and memory.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-performance"
+        },
+        "integrity": "sha256-eadb213b79bec10ecb454a2bd15bcfe1d997a9c412d5b26f53361666ca35e837",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "mcpServers": [],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "skills": ["performance-review"],
+          "rules": ["performance-aware"],
+          "agents": ["performance-reviewer"]
+        }
+      }
+    ],
+    "ops-rea": [
+      {
+        "name": "ops-rea",
+        "version": "1.13.0",
+        "description": "Pins the upstream Reverse Engineer Anything (REA) MCP server for the team marketplace without reimplementing its tools. Bump the rea-agents version in mcp.json to follow upstream.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-rea"
+        },
+        "integrity": "sha256-378d4aa477311bdb5a29f983283a054b57ed719c281cf39e6989e46348f4e667",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["write"],
+          "hookEvents": [],
+          "mcpServers": ["rea"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["rea"],
+          "hookEvents": [],
+          "skills": ["rea-usage"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-research": [
+      {
+        "name": "ops-research",
+        "version": "1.13.0",
+        "description": "Literature search across OpenAlex, arXiv and Semantic Scholar. Returns real identifiers only, follows one hop of references and citations, and appends BibTeX after re-resolving those ids. ops-latex compiles the manuscript.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-research"
+        },
+        "integrity": "sha256-67c085786794ef9329883c46ffac3b212bc8fbfd9d171f28ac9e2d7077e08cd4",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-research-read", "ops-research-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-research-read", "ops-research-write"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["research-workflow"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-scaffold": [
+      {
+        "name": "ops-scaffold",
+        "version": "1.13.0",
+        "description": "Project scaffolders for Python (uv, Ruff, ty), TypeScript (Next.js, pnpm, Biome) and Java (Gradle, Spring Boot) built on updatable Copier templates, with toolchain guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-scaffold"
+        },
+        "integrity": "sha256-fc9c9ea57a629f5e3bbcfe4fb6190630cbd6678f9163198a9dcf861c70cb1fa7",
+        "dependencies": {
+          "ops-core": "^1.13.0",
+          "ops-architecture": "^1.13.0",
+          "ops-github": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-scaffold-read", "ops-scaffold-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-scaffold-read", "ops-scaffold-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["scaffold-project", "scaffold-template-authoring", "scaffold-update"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-security": [
+      {
+        "name": "ops-security",
+        "version": "1.13.0",
+        "description": "Reviews every agent turn that changes code for security: static hints on each edit, then an automatic follow-up review of injection, authz, secrets, crypto, supply chain and insecure defaults.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-security"
+        },
+        "integrity": "sha256-c77456306524496ca12852e4c160c764258eba6e02b8d6413faeeadee4e4491b",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "mcpServers": [],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "skills": ["security-review"],
+          "rules": ["secure-by-default"],
+          "agents": ["security-reviewer"]
+        }
+      }
+    ],
+    "ops-standards": [
+      {
+        "name": "ops-standards",
+        "version": "1.13.0",
+        "description": "Keeps code and docs clean, current and portable: no history narration, backward-compatibility shims, legacy, dead or commented-out code, or personal and machine-specific values. Static hints on each edit, then an automatic standards review of every turn that changes code or docs.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-standards"
+        },
+        "integrity": "sha256-b21eed74ac2b6d8316cbab41ab62ed2c57b32df4b48f9c5f722c5786c55c91b3",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "mcpServers": [],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": [],
+          "hookEvents": ["afterFileEdit", "beforePrompt", "stop"],
+          "skills": ["standards-review"],
+          "rules": ["clean-code"],
+          "agents": ["standards-reviewer"]
+        }
+      }
+    ],
+    "ops-vercel": [
+      {
+        "name": "ops-vercel",
+        "version": "1.13.0",
+        "description": "Vercel operations (projects, deployments, build logs, promotion/rollback) with separate read and write MCP servers and vercel CLI guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-vercel"
+        },
+        "integrity": "sha256-799edca9f36cf804ce37aff3b96cd6a4e8b4ef734656a6a7eceec1134faa4f83",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-vercel-read", "ops-vercel-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-vercel-read", "ops-vercel-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["vercel-deploy-triage", "vercel-production-release"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-yarba": [
+      {
+        "name": "ops-yarba",
+        "version": "1.13.0",
+        "description": "Read the published YARBA portfolio (personal details, summary, life story, work, education, skills, projects, awards and publications) with the portfolio site token. The portfolio is not copied into the knowledge graph.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-yarba"
+        },
+        "integrity": "sha256-c5f43873e54b248c6e911a698b9a227b5601e47c91f43840d24a9c8c7877849f",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read"],
+          "hookEvents": ["beforeMcp"],
+          "mcpServers": ["ops-yarba-read"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-yarba-read"],
+          "hookEvents": ["beforeMcp"],
+          "skills": ["yarba-portfolio"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ],
+    "ops-zenodo": [
+      {
+        "name": "ops-zenodo",
+        "version": "1.13.0",
+        "description": "Rate-limited Zenodo deposit and archival operations (production and sandbox) with WAF fail-fast handling and shell guardrails.",
+        "source": {
+          "type": "local",
+          "path": "../plugins/ops-zenodo"
+        },
+        "integrity": "sha256-d733cd82cbc0aca04810497d057ea384e6a3e68452aa5ac76a8e20eee132d644",
+        "dependencies": {
+          "ops-core": "^1.13.0"
+        },
+        "permissions": {
+          "mcpTiers": ["read", "write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "mcpServers": ["ops-zenodo-read", "ops-zenodo-write"],
+          "binaries": []
+        },
+        "provides": {
+          "mcpServers": ["ops-zenodo-read", "ops-zenodo-write"],
+          "hookEvents": ["beforeMcp", "beforeShell"],
+          "skills": ["zenodo-archival"],
+          "rules": [],
+          "agents": []
+        }
+      }
+    ]
+  }
+}
