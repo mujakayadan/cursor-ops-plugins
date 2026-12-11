@@ -106,5 +106,17 @@
     "expect": {
       "decision": "ask"
     }
+  },
+  {
+    "name": "mail wait verification read tool allowed",
+    "event": "beforeMcp",
+    "input": {
+      "mcpServer": "ops-msgraph-read",
+      "mcpTool": "msgraph_mail_wait_verification",
+      "toolInput": "{\"fromDomain\":\"example.com\"}"
+    },
+    "expect": {
+      "decision": "allow"
+    }
   }
 ]

@@ -5,11 +5,13 @@ import {
   notFlag,
   obj,
   oneOf,
+  PATTERNS,
   str,
   ToolError,
   tool,
 } from "./lib/core/schema-helpers.ts";
 import type { Cli, JsonObject, Provider, ProviderConfig, ShellRule } from "./lib/core/types.ts";
+import { extractVerificationFromMessage } from "./lib/core/verification-mail.ts";
 
 // ---------- helpers ----------
 
@@ -219,6 +221,120 @@ const tools = [
         ["gmail", "get", notFlag(a.id, "id"), "--sanitize-content"],
         true,
       ),
+  }),
+  tool({
+    name: "google_mail_wait_verification",
+    title: "Wait for verification email in Gmail",
+    tier: "read",
+    description:
+      "Wait up to timeoutSeconds (5-50) for a recent verification email from `fromDomain` and return ONLY extracted OTP codes and same-domain HTTPS verification links (stripping untrusted email prose).",
+    input: obj(
+      {
+        fromDomain: str("Expected sender domain (e.g. starfieldlabs.ai).", {
+          pattern: PATTERNS.hostname,
+        }),
+        timeoutSeconds: int("Maximum seconds to wait (5 to 50).", {
+          minimum: 5,
+          maximum: 50,
+          default: 30,
+        }),
+        sinceMinutes: int("Only consider messages received within the last N minutes.", {
+          minimum: 1,
+          maximum: 60,
+          default: 10,
+        }),
+        account: accountOpt,
+      },
+      ["fromDomain"],
+    ),
+    run: async (a, ctx) => {
+      const deadline = Date.now() + a.timeoutSeconds * 1000;
+      const cutoffMs = Date.now() - a.sinceMinutes * 60_000;
+      const checkedIds = new Set<string>();
+      const query = `from:${a.fromDomain} newer_than:1d`;
+
+      while (true) {
+        const searchRaw = await withAccount(
+          a.account,
+          ctx,
+          ["gmail", "search", query, "--max", "5"],
+          true,
+        );
+        const rows = Array.isArray(searchRaw)
+          ? searchRaw
+          : Array.isArray((searchRaw as { threads?: unknown }).threads)
+            ? ((searchRaw as { threads: JsonObject[] }).threads ?? [])
+            : Array.isArray((searchRaw as { messages?: unknown }).messages)
+              ? ((searchRaw as { messages: JsonObject[] }).messages ?? [])
+              : [];
+
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id : "";
+          if (!id || checkedIds.has(id)) continue;
+          checkedIds.add(id);
+
+          const full = (await withAccount(
+            a.account,
+            ctx,
+            ["gmail", "get", notFlag(id, "id"), "--sanitize-content"],
+            true,
+          )) as Record<string, unknown>;
+
+          const dateRaw =
+            typeof full.date === "string"
+              ? full.date
+              : typeof full.internalDate === "string"
+                ? full.internalDate
+                : undefined;
+          if (dateRaw) {
+            const parsedMs = /^\d{13}$/.test(dateRaw) ? Number(dateRaw) : Date.parse(dateRaw);
+            if (!Number.isNaN(parsedMs) && parsedMs < cutoffMs) continue;
+          }
+
+          const from = typeof full.from === "string" ? full.from : "";
+          const subject = typeof full.subject === "string" ? full.subject : "";
+          const body =
+            typeof full.body === "string"
+              ? full.body
+              : typeof full.text === "string"
+                ? full.text
+                : typeof full.snippet === "string"
+                  ? full.snippet
+                  : "";
+
+          const extracted = extractVerificationFromMessage({
+            from,
+            subject,
+            body,
+            expectedDomain: a.fromDomain,
+            receivedAt: dateRaw,
+          });
+          if (extracted.matched) {
+            return {
+              found: true,
+              fromDomain: a.fromDomain,
+              messageId: id,
+              from: extracted.from,
+              subject: extracted.subject,
+              receivedAt: extracted.receivedAt,
+              codes: extracted.codes,
+              links: extracted.links,
+            };
+          }
+        }
+
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          return {
+            found: false,
+            fromDomain: a.fromDomain,
+            checked: checkedIds.size,
+            hint: `No verification email from ${a.fromDomain} arrived within ${a.timeoutSeconds}s; call google_mail_wait_verification again or check spam.`,
+          };
+        }
+        await new Promise((r) => setTimeout(r, Math.min(5_000, remaining)));
+      }
+    },
   }),
   tool({
     name: "google_mail_labels",
